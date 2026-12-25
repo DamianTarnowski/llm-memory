@@ -80,7 +80,11 @@
         }
     }
 
-    async Task FitAsync() => await JS.InvokeVoidAsync("memoryGraph.fit");
+    async Task FitAsync()
+    {
+        try { await JS.InvokeVoidAsync("memoryGraph.fit"); }
+        catch { }
+    }
 
     public async ValueTask DisposeAsync()
     {

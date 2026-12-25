@@ -26,7 +26,7 @@ internal sealed class LlmImageDescriber(ILlmGateway llm) : IImageDescriber
             }),
         };
 
-        var response = await llm.GetChat().GetResponseAsync(messages, cancellationToken: ct).ConfigureAwait(false);
+        var response = await llm.GetChatFor(MemoryOperations.DescribeImage).GetResponseAsync(messages, cancellationToken: ct).ConfigureAwait(false);
         return (response.Text ?? "").Trim();
     }
 }

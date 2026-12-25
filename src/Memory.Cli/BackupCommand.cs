@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Memory.Domain;
 using Npgsql;
 
 namespace Memory.Cli;
@@ -17,37 +18,113 @@ internal static class BackupCommand
             PrintHelp();
             return 0;
         }
-        return args[0] switch
+        try
         {
-            "dump" => await DumpAsync(args[1..]).ConfigureAwait(false),
-            "restore" => await RestoreAsync(args[1..]).ConfigureAwait(false),
-            "download" => await DownloadAsync(args[1..]).ConfigureAwait(false),
-            _ => Fail($"Unknown backup sub-command '{args[0]}'."),
-        };
+            return args[0] switch
+            {
+                "dump" => await DumpAsync(args[1..]).ConfigureAwait(false),
+                "restore" => await RestoreAsync(args[1..]).ConfigureAwait(false),
+                "download" => await DownloadAsync(args[1..]).ConfigureAwait(false),
+                "verify" => VerifyZip(args[1..]),
+                _ => Fail($"Unknown backup sub-command '{args[0]}'."),
+            };
+        }
+        catch (PostgresException ex)
+        {
+            var reason = ex.SqlState switch
+            {
+                "42501" => "Insufficient database privileges or tenant scope.",
+                "28P01" => "Authentication failed.",
+                "23505" => "Conflicting data. Restore into a fresh migrated database.",
+                "23503" => "A referenced record is missing.",
+                "42P01" => "Missing table. Apply migrations first.",
+                _ => "The database rejected the operation.",
+            };
+            return Fail($"{reason} SQLSTATE {ex.SqlState}. Table {ex.TableName ?? "unknown"}.");
+        }
+        catch (NpgsqlException) { return Fail("Database connection or command failed. Check connectivity and configuration."); }
+        catch (UnauthorizedAccessException) { return Fail("Access denied to the input or destination file."); }
+        catch (IOException) { return Fail("File I/O failed. Check the path, free space and permissions."); }
+        catch (ArgumentException) { return Fail("Invalid path or connection settings."); }
+        catch (HttpRequestException) { return Fail("Backup download failed. Check the server and connection."); }
+        catch (TaskCanceledException) { return Fail("Backup operation timed out or was cancelled."); }
+        catch (FormatException) { return Fail("Invalid argument format."); }
     }
 
     private static void PrintHelp() =>
         Console.WriteLine(
             """
-            memory backup — export / import tenant data.
+            memory backup — export / import / verify tenant data.
 
             Sub-commands:
               dump      Direct DB dump of a single tenant to a JSON file (admin path —
                         needs the postgres connection string).
-              restore   Replay a dump file into a fresh database (idempotent on-conflict).
+              restore   Restore relational rows atomically to a fresh migrated database.
               download  HTTP-based tenant-scoped .zip download via /api/backup/download.
                         Works against the cloud deploy; bearer-token auth. Includes JSON
-                        per entity type + Markdown bundle of active notes.
+                        per entity type + Markdown bundle + SHA-256 manifest.
+              verify    Compare a downloaded project ZIP with its
+                        manifest.json SHA-256 file hashes (fail-closed exit code 2).
 
             Examples:
-              memory backup dump    --connection-string "..." --org <uuid> --output backup.json
-              memory backup restore --connection-string "..." --input backup.json
+              memory backup dump     --connection-string "..." --org <uuid> --output backup.json
+              memory backup restore  --connection-string "..." --input backup.json
               memory backup download --api-url https://your-api/ --api-key memk_… --out backup.zip
+              memory backup verify   --input backup.zip [--json]
             """);
+
+    private static int VerifyZip(string[] args)
+    {
+        string? inputPath = null;
+        var asJson = false;
+        for (var i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--input" when i + 1 < args.Length: inputPath = args[++i]; break;
+                case "--json": asJson = true; break;
+                default:
+                    if (!args[i].StartsWith("--", StringComparison.Ordinal) && inputPath is null)
+                        inputPath = args[i];
+                    break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(inputPath))
+            return Fail("--input <backup.zip> is required.");
+
+        var report = BackupArchiveVerifier.VerifyFile(inputPath);
+        if (asJson)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                status = report.Status.ToString(),
+                report.IsValid,
+                report.SchemaVersion,
+                report.VerifiedFileCount,
+                report.TotalNotes,
+                report.ActiveNotes,
+                report.GeneratedAt,
+                report.Errors,
+            }, JsonOpts));
+        }
+        else if (report.IsValid)
+        {
+            Console.WriteLine($"Backup VALID: {report.VerifiedFileCount} archived file(s) matched SHA-256 (notes={report.TotalNotes}, active={report.ActiveNotes}).");
+        }
+        else
+        {
+            Console.Error.WriteLine($"Backup INVALID ({report.Errors.Count} error(s)):");
+            foreach (var err in report.Errors)
+                Console.Error.WriteLine($"  - {err}");
+        }
+
+        return report.IsValid ? 0 : 2;
+    }
 
     private static async Task<int> DownloadAsync(string[] args)
     {
-        var apiUrl = Environment.GetEnvironmentVariable("MEMORY_API_URL") ?? "http://localhost:5566";
+        var apiUrl = Environment.GetEnvironmentVariable("MEMORY_API_URL") ?? "http://localhost:5221";
         var apiKey = Environment.GetEnvironmentVariable("MEMORY_API_KEY");
         var outPath = "./memory-backup.zip";
         var includeEmbeddings = true;
@@ -74,12 +151,11 @@ internal static class BackupCommand
         using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
         {
-            return Fail($"API returned HTTP {(int)resp.StatusCode}: {await resp.Content.ReadAsStringAsync().ConfigureAwait(false)}");
+            return Fail($"API returned HTTP {(int)resp.StatusCode}.");
         }
 
         await using var stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false);
-        await using var file = File.Create(outPath);
-        await stream.CopyToAsync(file).ConfigureAwait(false);
+        await WriteAtomicAsync(outPath, file => stream.CopyToAsync(file)).ConfigureAwait(false);
         var size = new FileInfo(outPath).Length;
         Console.WriteLine($"Wrote {size:N0} bytes → {Path.GetFullPath(outPath)}");
         return 0;
@@ -87,8 +163,8 @@ internal static class BackupCommand
 
     private static async Task<int> DumpAsync(string[] args)
     {
-        var (connStr, opts) = ParseFlags(args);
-        if (connStr is null) return Fail("--connection-string or MEMORY_CONNSTR required.");
+        if (!TryParseFlags(args, ["--org", "--output"], out var connStr, out var opts))
+            return Fail("Specify --org, --output and a valid --connection-string or MEMORY_CONNSTR.");
         if (!opts.TryGetValue("--org", out var orgStr) || !Guid.TryParse(orgStr, out var orgId))
             return Fail("--org <uuid> required.");
         if (!opts.TryGetValue("--output", out var outPath))
@@ -97,15 +173,16 @@ internal static class BackupCommand
         await using var conn = new NpgsqlConnection(connStr);
         await conn.OpenAsync().ConfigureAwait(false);
 
+        await using var snapshot = await conn.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead);
         await using (var setOrg = conn.CreateCommand())
         {
-            setOrg.CommandText = $"SET app.organization_id = '{orgId:D}';";
+            setOrg.CommandText = $"SET LOCAL app.organization_id = '{orgId:D}';";
             await setOrg.ExecuteNonQueryAsync().ConfigureAwait(false);
         }
 
         var bundle = new Dictionary<string, object?>
         {
-            ["dump_version"] = 1,
+            ["dump_version"] = 2,
             ["dumped_at"] = DateTimeOffset.UtcNow,
             ["organization_id"] = orgId,
         };
@@ -122,6 +199,7 @@ internal static class BackupCommand
         var episodes = new List<Dictionary<string, object?>>();
         var notes = new List<Dictionary<string, object?>>();
         var embeddings = new List<Dictionary<string, object?>>();
+        var images = new List<Dictionary<string, object?>>();
         var mentions = new List<Dictionary<string, object?>>();
         var relations = new List<Dictionary<string, object?>>();
         var reflections = new List<Dictionary<string, object?>>();
@@ -130,7 +208,7 @@ internal static class BackupCommand
         {
             await using (var setProj = conn.CreateCommand())
             {
-                setProj.CommandText = $"SET app.project_id = '{pid:D}';";
+                setProj.CommandText = $"SET LOCAL app.project_id = '{pid:D}';";
                 await setProj.ExecuteNonQueryAsync().ConfigureAwait(false);
             }
 
@@ -138,10 +216,13 @@ internal static class BackupCommand
                 "SELECT id, project_id, source, content, occurred_at, ingested_at, metadata FROM memory.episodes WHERE project_id = @p",
                 ("p", pid)));
             notes.AddRange(await ReadAllAsync(conn,
-                "SELECT id, project_id, source_episode_id, content, context_description, keywords, tags, created_at, superseded_at FROM memory.notes WHERE project_id = @p",
+                "SELECT id, project_id, source_episode_id, content, context_description, keywords, tags, created_at, superseded_at, kind, memory_type FROM memory.notes WHERE project_id = @p",
                 ("p", pid)));
             embeddings.AddRange(await ReadAllAsync(conn,
                 "SELECT note_id, project_id, embedding_model, dimensions, embedding::text AS embedding, created_at FROM memory.note_embeddings WHERE project_id = @p",
+                ("p", pid)));
+            images.AddRange(await ReadAllAsync(conn,
+                "SELECT id, note_id, project_id, model_id, dimensions, embedding::text AS embedding, created_at FROM memory.image_embeddings WHERE project_id = @p",
                 ("p", pid)));
             mentions.AddRange(await ReadAllAsync(conn,
                 "SELECT note_id, entity_id, project_id, created_at FROM memory.note_entity_mentions WHERE project_id = @p",
@@ -154,6 +235,12 @@ internal static class BackupCommand
                 ("p", pid)));
         }
 
+        await snapshot.CommitAsync();
+        if (bundle["organization"] is null) return Fail("Organization not found.");
+        bundle["image_embeddings"] = images;
+        foreach (var episode in episodes)
+            if (episode["metadata"] is string json)
+                episode["metadata"] = JsonSerializer.Deserialize<JsonElement>(json);
         bundle["episodes"] = episodes;
         bundle["notes"] = notes;
         bundle["note_embeddings"] = embeddings;
@@ -161,8 +248,7 @@ internal static class BackupCommand
         bundle["note_relations"] = relations;
         bundle["reflections"] = reflections;
 
-        await using var fs = File.Create(outPath);
-        await JsonSerializer.SerializeAsync(fs, bundle, JsonOpts).ConfigureAwait(false);
+        await WriteAtomicAsync(outPath, file => JsonSerializer.SerializeAsync(file, bundle, JsonOpts)).ConfigureAwait(false);
 
         Console.WriteLine($"""
             Dumped tenant {orgId:D} to {outPath}:
@@ -171,6 +257,7 @@ internal static class BackupCommand
               episodes: {episodes.Count}
               notes: {notes.Count}
               note_embeddings: {embeddings.Count}
+              image_embeddings: {images.Count}
               note_entity_mentions: {mentions.Count}
               note_relations: {relations.Count}
               reflections: {reflections.Count}
@@ -180,79 +267,126 @@ internal static class BackupCommand
 
     private static async Task<int> RestoreAsync(string[] args)
     {
-        var (connStr, opts) = ParseFlags(args);
-        if (connStr is null) return Fail("--connection-string or MEMORY_CONNSTR required.");
-        if (!opts.TryGetValue("--input", out var inPath) || !File.Exists(inPath))
+        if (!TryParseFlags(args, ["--input"], out var connStr, out var opts))
+            return Fail("Specify --input and a valid --connection-string or MEMORY_CONNSTR.");
+        if (!opts.TryGetValue("--input", out var path) || !File.Exists(path))
             return Fail("--input <file.json> required and must exist.");
 
-        await using var fs = File.OpenRead(inPath);
-        var bundle = await JsonSerializer.DeserializeAsync<JsonElement>(fs).ConfigureAwait(false);
-
-        var orgId = Guid.Parse(bundle.GetProperty("organization_id").GetString()!);
-
-        await using var conn = new NpgsqlConnection(connStr);
-        await conn.OpenAsync().ConfigureAwait(false);
-
-        await using (var setOrg = conn.CreateCommand())
+        try
         {
-            setOrg.CommandText = $"SET app.organization_id = '{orgId:D}';";
-            await setOrg.ExecuteNonQueryAsync().ConfigureAwait(false);
-        }
+            await using var fs = File.OpenRead(path);
+            using var document = await JsonDocument.ParseAsync(fs);
+            var bundle = document.RootElement;
+            if (bundle.ValueKind != JsonValueKind.Object || !bundle.TryGetProperty("dump_version", out var format)
+                || format.ValueKind != JsonValueKind.Number || !format.TryGetInt32(out var version) || version is not (1 or 2))
+                return Fail("Expected a version 1 or 2 database JSON dump.");
 
-        Console.WriteLine($"Restoring org {orgId:D} from {inPath}…");
+            var org = bundle.GetProperty("organization");
+            var orgId = bundle.GetProperty("organization_id").GetGuid();
+            var projects = bundle.GetProperty("projects").EnumerateArray().ToArray();
+            var projectIds = projects.Select(p => p.GetProperty("id").GetGuid()).ToHashSet();
+            if (org.GetProperty("id").GetGuid() != orgId ||
+                projects.Any(p => p.GetProperty("organization_id").GetGuid() != orgId) ||
+                bundle.GetProperty("memberships").EnumerateArray().Any(m => m.GetProperty("organization_id").GetGuid() != orgId))
+                return Fail("The dump has inconsistent organization IDs.");
 
-        var inserted = 0;
-        // organization
-        var orgRow = bundle.GetProperty("organization");
-        await ExecAsync(conn, "INSERT INTO memory.organizations (id, slug, name, created_at) VALUES (@id, @slug, @name, @at) ON CONFLICT (id) DO NOTHING",
-            ("id", Guid.Parse(orgRow.GetProperty("id").GetString()!)),
-            ("slug", orgRow.GetProperty("slug").GetString()!),
-            ("name", orgRow.GetProperty("name").GetString()!),
-            ("at", orgRow.GetProperty("created_at").GetDateTime()));
-        inserted++;
-
-        foreach (var u in bundle.GetProperty("users").EnumerateArray())
-        {
-            await ExecAsync(conn, "INSERT INTO memory.users (id, email, display_name, created_at) VALUES (@id, @email, @name, @at) ON CONFLICT (id) DO NOTHING",
-                ("id", Guid.Parse(u.GetProperty("id").GetString()!)),
-                ("email", u.GetProperty("email").GetString()!),
-                ("name", u.GetProperty("display_name").GetString()!),
-                ("at", u.GetProperty("created_at").GetDateTime()));
-            inserted++;
-        }
-
-        foreach (var m in bundle.GetProperty("memberships").EnumerateArray())
-        {
-            await ExecAsync(conn, "INSERT INTO memory.memberships (organization_id, user_id, role, granted_at) VALUES (@org, @user, @role, @at) ON CONFLICT DO NOTHING",
-                ("org", Guid.Parse(m.GetProperty("organization_id").GetString()!)),
-                ("user", Guid.Parse(m.GetProperty("user_id").GetString()!)),
-                ("role", (short)m.GetProperty("role").GetInt32()),
-                ("at", m.GetProperty("granted_at").GetDateTime()));
-            inserted++;
-        }
-
-        foreach (var p in bundle.GetProperty("projects").EnumerateArray())
-        {
-            var pid = Guid.Parse(p.GetProperty("id").GetString()!);
-            await ExecAsync(conn, "INSERT INTO memory.projects (id, organization_id, slug, name, embedding_model, created_at) VALUES (@id, @org, @slug, @name, @em, @at) ON CONFLICT (id) DO NOTHING",
-                ("id", pid),
-                ("org", Guid.Parse(p.GetProperty("organization_id").GetString()!)),
-                ("slug", p.GetProperty("slug").GetString()!),
-                ("name", p.GetProperty("name").GetString()!),
-                ("em", p.GetProperty("embedding_model").GetString()!),
-                ("at", p.GetProperty("created_at").GetDateTime()));
-            inserted++;
-
-            await using (var setProj = conn.CreateCommand())
+            var groups = new Dictionary<string, ILookup<Guid, JsonElement>>();
+            foreach (var table in ProjectTables)
             {
-                setProj.CommandText = $"SET app.project_id = '{pid:D}';";
-                await setProj.ExecuteNonQueryAsync().ConfigureAwait(false);
+                if (table.Table == "image_embeddings" && version == 1) continue;
+                var rows = bundle.GetProperty(table.Table).EnumerateArray().ToLookup(r => r.GetProperty("project_id").GetGuid());
+                if (rows.Any(group => !projectIds.Contains(group.Key)))
+                    return Fail($"The dump contains {table.Table} outside the selected projects.");
+                groups.Add(table.Table, rows);
             }
-        }
 
-        Console.WriteLine($"Restored organization + users + memberships + projects ({inserted} rows). Episode/note/embedding restore left as exercise (vector import requires raw SQL with ::vector cast).");
-        Console.WriteLine($"For full restore, apply 'memory backup dump' destination as raw psql import via pg_dump-style restore.");
-        return 0;
+            // Do not allow a record in one project to reference a note in another.
+            foreach (var project in projectIds)
+            {
+                var episodes = groups["episodes"][project].Select(e => e.GetProperty("id").GetGuid()).ToHashSet();
+                var notes = groups["notes"][project].Select(n => n.GetProperty("id").GetGuid()).ToHashSet();
+                foreach (var note in groups["notes"][project])
+                {
+                    if (note.TryGetProperty("source_episode_id", out var source) &&
+                        source.ValueKind != JsonValueKind.Null && !episodes.Contains(source.GetGuid()))
+                        return Fail("A note references an episode outside its project.");
+                }
+                foreach (var name in new[] { "note_embeddings", "note_entity_mentions", "note_relations", "image_embeddings" })
+                {
+                    if (!groups.TryGetValue(name, out var rows)) continue;
+                    foreach (var row in rows[project])
+                        if (!notes.Contains(row.GetProperty("note_id").GetGuid()) ||
+                            (name == "note_relations" && !notes.Contains(row.GetProperty("related_note_id").GetGuid())))
+                            return Fail($"A {name} row references a note outside its project.");
+                }
+            }
+
+            await using var conn = new NpgsqlConnection(connStr);
+            await conn.OpenAsync();
+            await using var tx = await conn.BeginTransactionAsync();
+            await ExecAsync(conn, $"SET LOCAL app.organization_id = '{orgId:D}'");
+            var inserted = await InsertRowsAsync(conn, new("organizations", "id, slug, name, created_at"), [org]);
+            inserted += await InsertRowsAsync(conn, new("users", "id, email, display_name, created_at"),
+                bundle.GetProperty("users").EnumerateArray());
+            inserted += await InsertRowsAsync(conn, new("memberships", "organization_id, user_id, role, granted_at"),
+                bundle.GetProperty("memberships").EnumerateArray());
+            inserted += await InsertRowsAsync(conn, new("projects", "id, organization_id, slug, name, embedding_model, created_at"), projects);
+
+            foreach (var project in projectIds)
+            {
+                await ExecAsync(conn, $"SET LOCAL app.project_id = '{project:D}'");
+                foreach (var table in ProjectTables)
+                    if (groups.TryGetValue(table.Table, out var rows))
+                        inserted += await InsertRowsAsync(conn, table, rows[project]);
+            }
+            await tx.CommitAsync();
+            Console.WriteLine($"Restored {inserted} relational rows for {orgId:D} in one transaction.");
+            Console.WriteLine("API keys, AGE graph data, skills and automation settings require separate provisioning or a database backup.");
+            return 0;
+        }
+        catch (JsonException ex)
+        {
+            return Fail($"Invalid JSON at line {ex.LineNumber}, byte {ex.BytePositionInLine}.");
+        }
+        catch (Exception ex) when (ex is KeyNotFoundException or FormatException or InvalidOperationException)
+        {
+            return Fail("Restore failed. Check the dump format and destination configuration.");
+        }
+    }
+
+    private sealed record TableSpec(string Table, string Columns, string? Projection = null);
+
+    // All identifiers are literals. Only row values come from the file, via a bound parameter.
+    private static readonly TableSpec[] ProjectTables =
+    [
+        new("episodes", "id, project_id, source, content, occurred_at, ingested_at, metadata",
+            "id, project_id, source, content, occurred_at, ingested_at, " +
+            "CASE WHEN jsonb_typeof(metadata) = 'string' THEN (metadata #>> '{}')::jsonb ELSE metadata END"),
+        new("notes", "id, project_id, source_episode_id, content, context_description, keywords, tags, created_at, superseded_at, kind, memory_type",
+            "id, project_id, source_episode_id, content, context_description, keywords, tags, created_at, superseded_at, " +
+            "coalesce(kind, 0), coalesce(memory_type, 0)"),
+        new("note_embeddings", "note_id, project_id, embedding_model, dimensions, embedding, created_at"),
+        new("image_embeddings", "id, note_id, project_id, model_id, dimensions, embedding, created_at"),
+        new("note_entity_mentions", "note_id, entity_id, project_id, created_at"),
+        new("note_relations", "note_id, related_note_id, project_id, relation_type, confidence, similarity, description, created_at"),
+        new("reflections", "id, project_id, scope, summary, generated_at, generator_model"),
+    ];
+
+    private static async Task<int> InsertRowsAsync(NpgsqlConnection conn, TableSpec table, IEnumerable<JsonElement> rows)
+    {
+        var count = 0;
+        foreach (var batch in rows.Chunk(128))
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"""
+                INSERT INTO memory.{table.Table} ({table.Columns})
+                SELECT {table.Projection ?? table.Columns}
+                FROM jsonb_populate_recordset(NULL::memory.{table.Table}, @rows::jsonb)
+                """;
+            cmd.Parameters.AddWithValue("rows", JsonSerializer.Serialize(batch));
+            count += await cmd.ExecuteNonQueryAsync();
+        }
+        return count;
     }
 
     private static async Task<List<Dictionary<string, object?>>> ReadAllAsync(NpgsqlConnection conn, string sql, params (string name, object value)[] parameters)
@@ -294,17 +428,38 @@ internal static class BackupCommand
         return 64;
     }
 
-    private static (string? connStr, Dictionary<string, string> opts) ParseFlags(string[] args)
+    private static bool TryParseFlags(string[] args, string[] allowed, out string connection, out Dictionary<string, string> opts)
     {
-        var connStr = Environment.GetEnvironmentVariable("MEMORY_CONNSTR");
-        var opts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < args.Length - 1; i += 2)
+        connection = Environment.GetEnvironmentVariable("MEMORY_CONNSTR") ?? "";
+        opts = new(StringComparer.OrdinalIgnoreCase);
+        if (args.Length % 2 != 0) return false;
+        for (var i = 0; i < args.Length; i += 2)
         {
             var key = args[i];
             var value = args[i + 1];
-            if (key == "--connection-string") connStr = value;
-            else opts[key] = value;
+            if (string.IsNullOrWhiteSpace(value) || value.StartsWith("--", StringComparison.Ordinal)) return false;
+            if (!key.Equals("--connection-string", StringComparison.OrdinalIgnoreCase) &&
+                !allowed.Contains(key, StringComparer.OrdinalIgnoreCase)) return false;
+            if (!opts.TryAdd(key, value)) return false;
         }
-        return (connStr, opts);
+        if (opts.TryGetValue("--connection-string", out var supplied)) connection = supplied;
+        return !string.IsNullOrWhiteSpace(connection);
+    }
+
+    private static async Task WriteAtomicAsync(string destination, Func<Stream, Task> write)
+    {
+        var path = Path.GetFullPath(destination);
+        var temporary = Path.Combine(Path.GetDirectoryName(path)!, $".memory-{Guid.NewGuid():N}.tmp");
+        var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            await using (stream)
+            {
+                await write(stream);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally { File.Delete(temporary); }
     }
 }

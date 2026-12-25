@@ -49,7 +49,7 @@ internal sealed class LlmImportanceJudge(
 
         try
         {
-            var response = await llm.GetChat()
+            var response = await llm.GetChatFor(MemoryOperations.Filter)
                 .GetResponseAsync<ImportanceJudgment>(messages, options: chatOptions, cancellationToken: ct)
                 .ConfigureAwait(false);
             if (response.Result is null) return fallback;

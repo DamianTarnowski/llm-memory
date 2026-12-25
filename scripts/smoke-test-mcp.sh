@@ -3,14 +3,19 @@
 
 set -e
 
+if [[ "${RUN_LIVE_TESTS:-}" != "1" ]]; then
+    echo "This script uses a real provider and may write data. Use a disposable project and set RUN_LIVE_TESTS=1." >&2
+    exit 2
+fi
+
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-DLL_WIN="$(cygpath -w "$REPO/src/Memory.Mcp.Stdio/bin/Debug/net10.0/Memory.Mcp.Stdio.dll" 2>/dev/null || echo "$REPO/src/Memory.Mcp.Stdio/bin/Debug/net10.0/Memory.Mcp.Stdio.dll")"
+DLL_WIN="$(cygpath -w "$REPO/src/Memory.Mcp.Stdio/bin/Debug/net11.0/Memory.Mcp.Stdio.dll" 2>/dev/null || echo "$REPO/src/Memory.Mcp.Stdio/bin/Debug/net11.0/Memory.Mcp.Stdio.dll")"
 OUT="$REPO/scripts/.smoke-output.jsonl"
 ERR="$REPO/scripts/.smoke-stderr.log"
 OUT_WIN="$(cygpath -w "$OUT" 2>/dev/null || echo "$OUT")"
 rm -f "$OUT" "$ERR"
 
-CONTENT='Alice is building a second-brain memory system for AI assistants. The project uses .NET 10, PostgreSQL with pgvector, and Apache AGE knowledge graph. She uses Anthropic Claude for chat and OpenAI for embeddings.'
+CONTENT='Alice is building a second-brain memory system for AI assistants. The project uses .NET 11, PostgreSQL with pgvector, and Apache AGE knowledge graph. She uses Anthropic Claude for chat and OpenAI for embeddings.'
 
 echo "=== feeding 5 messages with delays for LLM calls ==="
 {

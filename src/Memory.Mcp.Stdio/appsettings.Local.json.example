@@ -1,28 +1,59 @@
 {
   "Tenant": {
-    "OrganizationId": "PASTE_ORG_GUID_FROM_memory_init",
-    "UserId": "PASTE_USER_GUID_FROM_memory_init",
-    "ProjectId": "PASTE_PROJECT_GUID_FROM_memory_init"
+    "OrganizationId": "<organization-id>",
+    "UserId": "<user-id>",
+    "ProjectId": "<project-id>"
   },
   "Storage": {
-    "ConnectionString": "Host=localhost;Port=5434;Database=llm_memory;Username=memory_app;Password=memory_app",
-    "GraphName": "memory_graph",
-    "Schema": "memory"
+    "ConnectionString": "Host=localhost;Database=llm_memory;Username=memory_app"
   },
   "Llm": {
-    "ChatProvider": "OpenAI",
-    "ChatModel": "gpt-5-mini",
-    "EmbeddingProvider": "OpenAI",
-    "EmbeddingModel": "text-embedding-3-large",
+    "ChatProvider": "Ziarno",
+    "EmbeddingProvider": "Ziarno",
     "EmbeddingDimensions": 3072,
-    "OpenAi": {
-      "ApiKey": "sk-..."
-    },
-    "AzureOpenAi": {
-      "Endpoint": "",
-      "ApiKey": "",
-      "ChatDeployment": "",
-      "EmbeddingDeployment": ""
+    "Ziarno": {
+      "ChatTask": "memory-chat",
+      "EmbeddingTask": "memory-embed",
+      "Tasks": {
+        "Extract": "memory-extract",
+        "Rerank": "memory-rerank"
+      }
     }
+  },
+  "Ziarno": {
+    "Providers": {
+      "openai": {
+        "Type": "OpenAI"
+      }
+    },
+    "Models": {
+      "chat": {
+        "Provider": "openai",
+        "Model": "gpt-6-luna",
+        "Reasoning": "low"
+      }
+    },
+    "Tasks": {
+      "memory-chat": {
+        "Model": "chat",
+        "MaxOutputTokens": 2048
+      },
+      "memory-extract": {
+        "Model": "chat",
+        "MaxOutputTokens": 2048
+      },
+      "memory-rerank": {
+        "Model": "chat",
+        "MaxOutputTokens": 1024
+      }
+    },
+    "Embeddings": {
+      "memory-embed": {
+        "Provider": "openai",
+        "Model": "text-embedding-3-large",
+        "Dimensions": 3072
+      }
+    },
+    "UseKnownPricing": true
   }
 }

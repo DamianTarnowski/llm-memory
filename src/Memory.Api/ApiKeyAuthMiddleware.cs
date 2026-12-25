@@ -11,7 +11,7 @@ namespace Memory.Api;
 /// Resolves a tenant scope from an Authorization: Bearer &lt;api-key&gt; header.
 /// Hashes the bearer token (SHA-256) and looks it up in memory.api_keys; if active,
 /// pushes the key's (org, user, project) onto AmbientTenantContext for the request.
-/// Falls through to the next middleware if no header / unknown / revoked key —
+/// Falls through when the bearer header is absent. Invalid and revoked keys return 401.
 /// the TenantHeaderMiddleware can still resolve scope from X-Memory-* headers in
 /// that case (useful for dev).
 /// </summary>
@@ -55,7 +55,6 @@ internal sealed class ApiKeyAuthMiddleware(RequestDelegate next)
             // Best-effort last-used timestamp update; ignore failures so they don't tank the request.
             try
             {
-                key.GetType(); // shut up the compiler about unused capture
                 await db.ApiKeys
                     .Where(k => k.Id == key.Id)
                     .ExecuteUpdateAsync(s => s.SetProperty(k => k.LastUsedAt, _ => DateTimeOffset.UtcNow))

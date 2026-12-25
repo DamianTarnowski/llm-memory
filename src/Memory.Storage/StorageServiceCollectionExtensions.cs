@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace Memory.Storage;
 
@@ -20,17 +21,26 @@ public static class StorageServiceCollectionExtensions
                     opts.ConnectionString =
                         configuration.GetConnectionString("memorydb")
                         ?? configuration.GetConnectionString("llm_memory")
+                        ?? configuration.GetConnectionString("DefaultConnection")
                         ?? string.Empty;
                 }
             })
             .ValidateOnStart();
 
+        services.AddSingleton(sp =>
+        {
+            var storage = sp.GetRequiredService<IOptions<StorageOptions>>().Value;
+            var dsb = new NpgsqlDataSourceBuilder(storage.ConnectionString);
+            dsb.UseVector();
+            return dsb.Build();
+        });
+
         services.AddScoped<TenantConnectionInterceptor>();
 
         services.AddDbContext<MemoryDbContext>((sp, options) =>
         {
-            var storage = sp.GetRequiredService<IOptions<StorageOptions>>().Value;
-            options.UseNpgsql(storage.ConnectionString, npg => npg.UseVector());
+            var dataSource = sp.GetRequiredService<NpgsqlDataSource>();
+            options.UseNpgsql(dataSource, npg => npg.UseVector());
             options.AddInterceptors(sp.GetRequiredService<TenantConnectionInterceptor>());
         });
 

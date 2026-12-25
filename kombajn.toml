@@ -1,0 +1,53 @@
+# Optional QA profile. See docs/KOMBAJN.md for the isolated build.
+
+[app]
+name = "llm-memory"
+qa_protocol = 1
+fixture_protocol = 2
+capabilities = ["health", "traceparent", "clock"]
+
+[cleanup]
+required = true
+proof = "cleanup.json"
+
+[build]
+command = ["/usr/bin/dotnet", "publish", "src/Memory.Api/Memory.Api.csproj", "-c", "Release",
+           "-o", "{publish}", "-m:4", "-nodeReuse:false", "-p:UseSharedCompilation=false", "-nologo", "-v", "q"]
+timeout_seconds = 900
+
+[build.env]
+MSBUILDDISABLENODEREUSE = "1"
+DOTNET_CLI_TELEMETRY_OPTOUT = "1"
+DOTNET_NOLOGO = "1"
+
+[database]
+template = "scripts/qa/baza.toml"
+connection_env = "Storage__ConnectionString"
+connection_options = "Maximum Pool Size=20"
+
+[instance]
+command = ["/usr/bin/dotnet", "Memory.Api.dll"]
+cwd = "."
+health_path = "/kombajn/health"
+ready_path = "/"
+start_timeout_seconds = 120
+port = "assign"
+memory_max = "2G"
+
+[instance.env]
+ASPNETCORE_ENVIRONMENT = "Testing"
+ASPNETCORE_URLS = "{instance_url}"
+AllowedHosts = "localhost;127.0.0.1;[::1]"
+MarkdownConnector__Enabled = "false"
+DOTNET_CLI_TELEMETRY_OPTOUT = "1"
+DOTNET_NOLOGO = "1"
+
+[suites.smoke]
+adapter = "playwright"
+command = ["{node_modules}/.bin/playwright", "test", "--config", "playwright.config.mjs"]
+cwd = "tests/kombajn-smoke"
+results = "out/results.json"
+required_cases = "scripts/qa/smoke-required.txt"
+resource = "instance"
+timeout_seconds = 300
+node_packages = ["@playwright/test@1.61.1"]

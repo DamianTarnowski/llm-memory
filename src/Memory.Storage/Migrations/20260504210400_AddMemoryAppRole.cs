@@ -14,10 +14,8 @@ namespace Memory.Storage.Migrations
     /// returns every project's rows.
     ///
     /// Migrations themselves still run as the superuser whose connection string is in
-    /// appsettings (needed for CREATE ROLE, EXTENSION, schema DDL). The runtime app
-    /// connection string should be flipped to memory_app so RLS is enforced. Default
-    /// password matches the dev credential pattern; production deployments should
-    /// rotate via ALTER ROLE memory_app PASSWORD '...'.
+    /// appsettings (needed for CREATE ROLE, EXTENSION, schema DDL).
+    /// Set the runtime role's password outside migrations, or use local peer authentication.
     /// </summary>
     public partial class AddMemoryAppRole : Migration
     {
@@ -28,33 +26,40 @@ namespace Memory.Storage.Migrations
                 """
                 DO $$
                 BEGIN
-                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'memory_app') THEN
-                        CREATE ROLE memory_app LOGIN PASSWORD 'memory_app' NOBYPASSRLS;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'memory_app')
+                       AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolcreaterole)) THEN
+                        CREATE ROLE memory_app LOGIN NOBYPASSRLS;
                     END IF;
-                END $$;
 
-                GRANT USAGE ON SCHEMA memory TO memory_app;
-                GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA memory TO memory_app;
-                GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA memory TO memory_app;
-                ALTER DEFAULT PRIVILEGES IN SCHEMA memory
-                    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO memory_app;
-                ALTER DEFAULT PRIVILEGES IN SCHEMA memory
-                    GRANT USAGE, SELECT ON SEQUENCES TO memory_app;
+                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'memory_app') THEN
+                        EXECUTE 'GRANT USAGE ON SCHEMA memory TO memory_app';
+                        EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA memory TO memory_app';
+                        EXECUTE 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA memory TO memory_app';
+                        EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA memory GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO memory_app';
+                        EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA memory GRANT USAGE, SELECT ON SEQUENCES TO memory_app';
 
-                -- Apache AGE: cypher() lives in ag_catalog and the per-graph schema holds
-                -- the _ag_label_* storage tables that the AgeGraphContext mutates.
-                GRANT USAGE ON SCHEMA ag_catalog TO memory_app;
-                GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ag_catalog TO memory_app;
-                GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ag_catalog TO memory_app;
+                        IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'ag_catalog') THEN
+                            EXECUTE 'GRANT USAGE ON SCHEMA ag_catalog TO memory_app';
+                            EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ag_catalog TO memory_app';
+                            EXECUTE 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ag_catalog TO memory_app';
+                        END IF;
 
-                DO $$
-                BEGIN
-                    IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'memory_graph') THEN
-                        EXECUTE 'GRANT USAGE ON SCHEMA memory_graph TO memory_app';
-                        EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA memory_graph TO memory_app';
-                        EXECUTE 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA memory_graph TO memory_app';
-                        EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA memory_graph GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO memory_app';
-                        EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA memory_graph GRANT USAGE, SELECT ON SEQUENCES TO memory_app';
+                        IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'memory_graph') THEN
+                            EXECUTE 'GRANT USAGE, CREATE ON SCHEMA memory_graph TO memory_app';
+                            EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA memory_graph TO memory_app';
+                            EXECUTE 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA memory_graph TO memory_app';
+                            EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA memory_graph GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO memory_app';
+                            EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA memory_graph GRANT USAGE, SELECT ON SEQUENCES TO memory_app';
+                            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND rolsuper) THEN
+                                EXECUTE 'ALTER SCHEMA memory_graph OWNER TO memory_app';
+                                IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'memory_graph' AND c.relname = '_ag_label_vertex') THEN
+                                    EXECUTE 'ALTER TABLE memory_graph._ag_label_vertex OWNER TO memory_app';
+                                END IF;
+                                IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'memory_graph' AND c.relname = '_ag_label_edge') THEN
+                                    EXECUTE 'ALTER TABLE memory_graph._ag_label_edge OWNER TO memory_app';
+                                END IF;
+                            END IF;
+                        END IF;
                     END IF;
                 END $$;
                 """);
@@ -63,17 +68,7 @@ namespace Memory.Storage.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.Sql(
-                """
-                DO $$
-                BEGIN
-                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'memory_app') THEN
-                        EXECUTE 'REASSIGN OWNED BY memory_app TO postgres';
-                        EXECUTE 'DROP OWNED BY memory_app';
-                        EXECUTE 'DROP ROLE memory_app';
-                    END IF;
-                END $$;
-                """);
+            // Roles are cluster-wide. Rollback must not drop a pre-existing runtime role.
         }
     }
 }

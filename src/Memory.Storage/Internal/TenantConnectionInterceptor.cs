@@ -10,11 +10,8 @@ internal sealed class TenantConnectionInterceptor(ITenantContext tenant) : DbCon
     public override Task ConnectionOpenedAsync(
         DbConnection connection,
         ConnectionEndEventData eventData,
-        CancellationToken cancellationToken = default)
-    {
-        ApplyScopeAsync(connection, tenant.Current, cancellationToken).GetAwaiter().GetResult();
-        return Task.CompletedTask;
-    }
+        CancellationToken cancellationToken = default) =>
+        ApplyScopeAsync(connection, tenant.Current, cancellationToken);
 
     public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
     {
@@ -42,6 +39,7 @@ internal sealed class TenantConnectionInterceptor(ITenantContext tenant) : DbCon
         // and keeps the SELECTs predictable when no scope is active.
         var orgId = scope?.Organization.Value.ToString("D") ?? "00000000-0000-0000-0000-000000000000";
         var projectId = scope?.Project.Value.ToString("D") ?? "00000000-0000-0000-0000-000000000000";
-        return $"SET app.organization_id = '{orgId}'; SET app.project_id = '{projectId}';";
+        var userId = (scope?.User.Value ?? Guid.Empty).ToString("D");
+        return $"SET app.organization_id = '{orgId}'; SET app.project_id = '{projectId}'; SET app.user_id = '{userId}';";
     }
 }

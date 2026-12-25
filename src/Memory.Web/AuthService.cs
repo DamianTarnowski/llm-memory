@@ -52,10 +52,9 @@ internal sealed class BearerTokenHandler(AuthService auth, TenantSettings tenant
         {
             request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", auth.Token!);
         }
-        else
+        else if (tenant.OrganizationId != Guid.Empty && tenant.UserId != Guid.Empty && tenant.ProjectId != Guid.Empty)
         {
-            // Dev fallback — when no token is set, send the configured X-Memory-* headers
-            // so an unconfigured local install keeps working out of the box.
+            // Local development only. Empty tenant IDs must never establish a scope.
             request.Headers.TryAddWithoutValidation("X-Memory-Org-Id", tenant.OrganizationId.ToString("D"));
             request.Headers.TryAddWithoutValidation("X-Memory-User-Id", tenant.UserId.ToString("D"));
             request.Headers.TryAddWithoutValidation("X-Memory-Project-Id", tenant.ProjectId.ToString("D"));

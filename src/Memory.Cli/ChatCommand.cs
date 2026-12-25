@@ -17,7 +17,7 @@ internal static class ChatCommand
         var (apiUrl, apiKey) = ParseFlags(args);
         if (string.IsNullOrEmpty(apiUrl))
         {
-            apiUrl = Environment.GetEnvironmentVariable("MEMORY_API_URL") ?? "http://localhost:5566";
+            apiUrl = Environment.GetEnvironmentVariable("MEMORY_API_URL") ?? "http://localhost:5221";
         }
         if (string.IsNullOrEmpty(apiKey))
         {
@@ -259,10 +259,10 @@ internal static class ChatCommand
             memory chat — interactive REPL connected to a running Memory.Api.
 
             Required: --api-key (or MEMORY_API_KEY env var); generate via `memory api-key create`.
-            Optional: --api-url (default http://localhost:5566 or MEMORY_API_URL).
+            Optional: --api-url (default http://localhost:5221 or MEMORY_API_URL).
 
             Examples:
-              memory chat --api-url http://localhost:5566 --api-key memk_...
+              memory chat --api-url http://localhost:5221 --api-key memk_...
               MEMORY_API_KEY=memk_... memory chat
 
             Commands inside the REPL:

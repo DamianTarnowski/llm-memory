@@ -1,10 +1,31 @@
 # Changelog
 
-All notable changes to this project. Format loosely follows
-[Keep a Changelog](https://keepachangelog.com/) — semver where it applies,
-"date + intent" where it doesn't.
+## 2.0.0 · 2026-12-25
 
-## [Unreleased]
+[Upgrade from 1.0](docs/GETTING-STARTED.md#upgrading-from-10) · [Try the example](README.md#try-the-demo)
+
+### Evidence and retrieval
+
+- Added `recall_evidence` and `verify_memory_quote` to MCP and the HTTP API. The text route works without a model. Returned quotes have exact offsets, a byte budget and a way to check the current source.
+- Added the interactive harbor example and an offline comparison with a prefix baseline. The [results](docs/EVIDENCE.md#comparison) include losses as well as gains.
+- Added typed saves, separate note kinds and memory types, weighted routing, filter validation, explicit abstentions, provenance and an evaluation sweep.
+- Added active-note import and export, supersession, project statistics, hygiene checks and ZIP manifest verification.
+
+### Integrations and procedures
+
+- Migrated the solution to .NET 11, C# 15, EF Core 11 and the MCP C# SDK 2.4. Public restore uses NuGet.org and project locks.
+- Integrated public Ziarno 0.2.0 for named chat tasks and embeddings. Added opt-in provider and database tests.
+- Added a separate Kombajn QA profile for installations with the SDK.
+- Added versioned procedures, private proposals, per-user automation settings and undo. Transcript ingestion and synthesis are opt-in.
+
+### Operations and compatibility
+
+- New databases create the restricted runtime login without a built-in password. Existing passwords are unchanged. Apply migrations with a separate database owner.
+- Protected project routes return 401 without a scope. The API exposes model-free readiness, and configured handlers enforce request limits. The browser reads the published API address and verifies a project key before saving it.
+- CLI database dumps now retain note classifications and image vectors. Relational restore supports v1 and v2 inputs in a transaction. ZIP downloads and JSON dumps use a temporary file before replacing the output.
+- The API HTTP launch profile and CLI use port 5221. The separate web client uses 5097. Update stdio executable paths to `net11.0`. See [operations](docs/OPERATIONS.md) for what each backup format includes.
+
+## Changes preceding 2.0
 
 ### Added
 - `Memory.Api.Tests`, `Memory.Llm.Tests` populated with pure-logic tests:

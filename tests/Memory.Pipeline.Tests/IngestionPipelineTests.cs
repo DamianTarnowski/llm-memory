@@ -8,7 +8,7 @@ namespace Memory.Pipeline.Tests;
 [Collection(nameof(LivePipelineCollection))]
 public class IngestionPipelineTests(LivePipelineFixture fixture)
 {
-    [LiveLlmFact(Skip = "Foundry gpt-5.5 occasionally returns JSON-schema-shaped output instead of values for nested structured-output records. Smoke test (live MCP via stdio) passes consistently with the same model — likely a request-shape difference between MEAI's GetResponseAsync<T> and the smoke test path. Investigate v1.x.")]
+    [LiveLlmFact]
     public async Task Ingest_PersistsEpisodeNoteAndEmbedding()
     {
         using var _ = fixture.BeginTestScope();
@@ -36,7 +36,7 @@ public class IngestionPipelineTests(LivePipelineFixture fixture)
         Assert.Equal(3072, embedding!.Dimensions);
     }
 
-    [LiveLlmFact(Skip = "Foundry gpt-5.5 occasionally returns JSON-schema-shaped output instead of values for nested structured-output records. Smoke test (live MCP via stdio) passes consistently with the same model — likely a request-shape difference between MEAI's GetResponseAsync<T> and the smoke test path. Investigate v1.x.")]
+    [LiveLlmFact]
     public async Task Search_FindsIngestedNote()
     {
         using var _ = fixture.BeginTestScope();

@@ -12,7 +12,7 @@ internal sealed record LiveLlmCreds(
     {
         var endpoint = Environment.GetEnvironmentVariable("MEMORY_TEST_LLM_ENDPOINT");
         var key = Environment.GetEnvironmentVariable("MEMORY_TEST_LLM_KEY");
-        var chat = Environment.GetEnvironmentVariable("MEMORY_TEST_LLM_CHAT") ?? "gpt-5.5";
+        var chat = Environment.GetEnvironmentVariable("MEMORY_TEST_LLM_CHAT") ?? "gpt-6.1-sol-eu";
         var embed = Environment.GetEnvironmentVariable("MEMORY_TEST_LLM_EMBED") ?? "text-embedding-3-large";
 
         if (!string.IsNullOrEmpty(endpoint) && !string.IsNullOrEmpty(key))

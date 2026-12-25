@@ -10,6 +10,14 @@ publish/
 .idea/
 *.userprefs
 *.lock.json
+/nuget/
+/ziarno-packages/
+*.nupkg
+/tests/kombajn-smoke/kombajn-fixture.mjs
+artifacts/
+node_modules/
+**/.kombajn*/
+!**/packages.lock.json
 
 # Aspire / OpenTelemetry / dashboards
 .aspire/
@@ -62,3 +70,16 @@ wwwroot/dist/
 # Rider / ReSharper
 _ReSharper*/
 *.[Rr]e[Ss]harper
+
+# Local evaluation queries and project exports
+/eval-queries.json
+/eval-results/
+/text-results/
+/memory-export/
+/memory-import/
+/memory-backup.zip
+/organization.json
+/project.zip
+/recall.json
+/quote.json
+*.trx

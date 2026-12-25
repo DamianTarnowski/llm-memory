@@ -5,8 +5,13 @@
 
 set -e
 
+if [[ "${RUN_LIVE_TESTS:-}" != "1" ]]; then
+    echo "This script uses a real provider and may write data. Use a disposable project and set RUN_LIVE_TESTS=1." >&2
+    exit 2
+fi
+
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-DLL_WIN="$(cygpath -w "$REPO/src/Memory.Mcp.Stdio/bin/Debug/net10.0/Memory.Mcp.Stdio.dll" 2>/dev/null || echo "$REPO/src/Memory.Mcp.Stdio/bin/Debug/net10.0/Memory.Mcp.Stdio.dll")"
+DLL_WIN="$(cygpath -w "$REPO/src/Memory.Mcp.Stdio/bin/Debug/net11.0/Memory.Mcp.Stdio.dll" 2>/dev/null || echo "$REPO/src/Memory.Mcp.Stdio/bin/Debug/net11.0/Memory.Mcp.Stdio.dll")"
 OUT="$REPO/scripts/.stress-output.jsonl"
 ERR="$REPO/scripts/.stress-stderr.log"
 OUT_WIN="$(cygpath -w "$OUT" 2>/dev/null || echo "$OUT")"

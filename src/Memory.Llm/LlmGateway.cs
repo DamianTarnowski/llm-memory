@@ -4,10 +4,11 @@ using Memory.Llm.Providers;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using OpenAI;
+using Ziarno;
 
 namespace Memory.Llm;
 
-internal sealed class LlmGateway(IOptions<LlmOptions> options) : ILlmGateway, IDisposable
+internal sealed class LlmGateway(IOptions<LlmOptions> options, IZiarno? ziarno = null) : ILlmGateway, IDisposable
 {
     private readonly LlmOptions _opts = options.Value;
     private readonly Lock _lock = new();
@@ -24,6 +25,17 @@ internal sealed class LlmGateway(IOptions<LlmOptions> options) : ILlmGateway, ID
         }
     }
 
+    public IChatClient GetChatFor(string operation)
+    {
+        // Never interpret a user-supplied query or caller label as a task name.
+        if (_opts.ChatProvider != LlmProviderKind.Ziarno ||
+            !_opts.Ziarno.Tasks.TryGetValue(operation, out var task))
+            return GetChat();
+
+        Require(task, $"Llm:Ziarno:Tasks:{operation}");
+        return (ziarno ?? throw new InvalidOperationException("Ziarno is not registered.")).Chat(task);
+    }
+
     public IEmbeddingGenerator<string, Embedding<float>> GetEmbeddings()
     {
         if (_embeddings is not null) return _embeddings;
@@ -37,8 +49,14 @@ internal sealed class LlmGateway(IOptions<LlmOptions> options) : ILlmGateway, ID
     {
         if (_disposed) return;
         _disposed = true;
-        (_chat as IDisposable)?.Dispose();
-        (_embeddings as IDisposable)?.Dispose();
+        if (_opts.ChatProvider != LlmProviderKind.Ziarno)
+        {
+            (_chat as IDisposable)?.Dispose();
+        }
+        if (_opts.EmbeddingProvider != LlmProviderKind.Ziarno)
+        {
+            (_embeddings as IDisposable)?.Dispose();
+        }
     }
 
     private IChatClient CreateChat() => _opts.ChatProvider switch
@@ -48,6 +66,7 @@ internal sealed class LlmGateway(IOptions<LlmOptions> options) : ILlmGateway, ID
         LlmProviderKind.Anthropic => CreateAnthropicChat(),
         LlmProviderKind.GoogleVertex => CreateVertexChat(),
         LlmProviderKind.AwsBedrock => CreateBedrockChat(),
+        LlmProviderKind.Ziarno => CreateZiarnoChat(),
         _ => throw new InvalidOperationException($"Unknown chat provider '{_opts.ChatProvider}'."),
     };
 
@@ -55,16 +74,33 @@ internal sealed class LlmGateway(IOptions<LlmOptions> options) : ILlmGateway, ID
     {
         LlmProviderKind.AzureOpenAI => CreateAzureOpenAiEmbeddings(),
         LlmProviderKind.OpenAI => CreateOpenAiEmbeddings(),
+        LlmProviderKind.Ziarno => CreateZiarnoEmbeddings(),
         LlmProviderKind.AwsBedrock => throw new NotImplementedException(
-            "AWS Bedrock embedding provider is not yet wired. Use OpenAI or AzureOpenAI for embeddings, " +
+            "AWS Bedrock embedding provider is not yet wired. Use OpenAI, AzureOpenAI, or Ziarno for embeddings, " +
             "or implement BedrockEmbeddingGenerator wrapping AmazonBedrockRuntimeClient.InvokeModelAsync."),
         LlmProviderKind.GoogleVertex => throw new NotImplementedException(
-            "Google Vertex embedding provider is not yet wired. Use OpenAI or AzureOpenAI for embeddings, " +
+            "Google Vertex embedding provider is not yet wired. Use OpenAI, AzureOpenAI, or Ziarno for embeddings, " +
             "or implement VertexEmbeddingGenerator (POST to publishers/google/models/{model}:predict)."),
         LlmProviderKind.Anthropic => throw new NotSupportedException(
             "Anthropic does not provide embedding models — pick a different provider for EmbeddingProvider."),
         _ => throw new InvalidOperationException($"Unknown embedding provider '{_opts.EmbeddingProvider}'."),
     };
+
+    private IChatClient CreateZiarnoChat()
+    {
+        var router = ziarno ?? throw new InvalidOperationException(
+            "Llm:ChatProvider is set to Ziarno, but IZiarno is not registered in DI. Call AddMemoryLlm(configuration).");
+        Require(_opts.Ziarno.ChatTask, "Llm:Ziarno:ChatTask");
+        return router.Chat(_opts.Ziarno.ChatTask);
+    }
+
+    private IEmbeddingGenerator<string, Embedding<float>> CreateZiarnoEmbeddings()
+    {
+        var router = ziarno ?? throw new InvalidOperationException(
+            "Llm:EmbeddingProvider is set to Ziarno, but IZiarno is not registered in DI. Call AddMemoryLlm(configuration).");
+        Require(_opts.Ziarno.EmbeddingTask, "Llm:Ziarno:EmbeddingTask");
+        return router.Embeddings(_opts.Ziarno.EmbeddingTask);
+    }
 
     private IChatClient CreateAzureOpenAiChat()
     {
@@ -99,9 +135,6 @@ internal sealed class LlmGateway(IOptions<LlmOptions> options) : ILlmGateway, ID
 
     private static OpenAIClient BuildFoundryOpenAiClient(string endpoint, string apiKey)
     {
-        // Azure AI Foundry exposes the new OpenAI-compatible v1 API at /openai/v1.
-        // Body uses {model: "..."} (not deployment-routed URL). Auth: api-key header.
-        // OpenAI SDK 2.x sends Authorization: Bearer; Foundry v1 accepts both.
         var v1 = new Uri(endpoint.TrimEnd('/') + "/openai/v1");
         var options = new OpenAIClientOptions { Endpoint = v1 };
         return new OpenAIClient(new ApiKeyCredential(apiKey), options);
@@ -156,5 +189,4 @@ internal sealed class LlmGateway(IOptions<LlmOptions> options) : ILlmGateway, ID
                 $"LLM configuration is missing '{configKey}'. Set it in appsettings, user-secrets, or environment variables.");
         }
     }
-
 }

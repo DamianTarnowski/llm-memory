@@ -53,7 +53,7 @@ internal sealed class LlmQueryExpander(
 
         try
         {
-            var response = await llm.GetChat()
+            var response = await llm.GetChatFor(MemoryOperations.Expand)
                 .GetResponseAsync<VariantResponse>(messages, options: chatOptions, cancellationToken: ct)
                 .ConfigureAwait(false);
 

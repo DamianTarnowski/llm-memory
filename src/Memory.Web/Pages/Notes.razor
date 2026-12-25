@@ -5,6 +5,64 @@
 
 <h1>Notes</h1>
 
+<div class="card mb-3 p-3" data-note-import="true">
+    <h5 class="mb-2">Add Note (Auto-Dedup &amp; Secret Redaction)</h5>
+    <div class="row g-2 mb-2">
+        <div class="col-md-3">
+            <select class="form-select form-select-sm" @bind="newKind">
+                <option value="General">General</option>
+                <option value="Decision">Decision</option>
+                <option value="Learning">Learning</option>
+                <option value="Pattern">Pattern</option>
+                <option value="Error">Error</option>
+                <option value="Observation">Observation</option>
+            </select>
+        </div>
+        <div class="col-md-3">
+            <select class="form-select form-select-sm" @bind="newMemoryType">
+                <option value="Semantic">Semantic</option>
+                <option value="Episodic">Episodic</option>
+                <option value="Procedural">Procedural</option>
+            </select>
+        </div>
+        <div class="col-md-6">
+            <input class="form-control form-control-sm" @bind="newTagsText" placeholder="Tags (comma-separated, e.g. net11, architecture)" />
+        </div>
+    </div>
+    <div class="mb-2">
+        <textarea class="form-control form-control-sm" rows="2" @bind="newContent" placeholder="Enter durable project decision, learning, or pattern…"></textarea>
+    </div>
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        <button class="btn btn-primary btn-sm" type="button" @onclick="AddNoteAsync" disabled="@saving">Add Note</button>
+        <button class="btn btn-outline-secondary btn-sm" type="button" @onclick="ExportMarkdownAsync">Export Markdown</button>
+        @if (!string.IsNullOrWhiteSpace(actionStatus))
+        {
+            <span class="text-muted small">@actionStatus</span>
+        }
+    </div>
+    @if (!string.IsNullOrWhiteSpace(exportedMarkdown))
+    {
+        <textarea class="form-control form-control-sm mt-2 font-monospace" rows="6" readonly>@exportedMarkdown</textarea>
+    }
+</div>
+
+<div class="d-flex align-items-center gap-2 flex-wrap mb-3">
+    <select class="form-select form-select-sm" style="max-width:160px" @bind="filterKind">
+        <option value="">All kinds</option>
+        <option value="General">General</option>
+        <option value="Decision">Decision</option>
+        <option value="Learning">Learning</option>
+        <option value="Pattern">Pattern</option>
+        <option value="Error">Error</option>
+        <option value="Observation">Observation</option>
+    </select>
+    <input class="form-control form-control-sm" style="max-width:240px" @bind="searchText" @bind:event="oninput" placeholder="Filter notes…" />
+    <div class="form-check ms-2">
+        <input class="form-check-input" type="checkbox" id="chkSuperseded" checked="@includeSuperseded" @onchange="ToggleIncludeSupersededAsync" />
+        <label class="form-check-label small" for="chkSuperseded">Include superseded</label>
+    </div>
+</div>
+
 @if (loading)
 {
     <p><em>Loading…</em></p>
@@ -15,13 +73,24 @@ else if (error is not null)
 }
 else
 {
-    <p class="text-muted">@notes.Count notes (most recent first)</p>
-    @foreach (var n in notes)
+    var visible = FilteredNotes.ToList();
+    <p class="text-muted">@visible.Count of @notes.Count notes (most recent first)</p>
+    @foreach (var n in visible)
     {
-        <div class="card mb-2 p-3">
-            <div class="d-flex align-items-center gap-2 flex-wrap">
-                <span class="badge @KindBadgeClass(n.Kind)">@n.Kind</span>
-                <span class="text-muted small">@n.CreatedAt.ToLocalTime() · @n.ContextDescription</span>
+        <div class="card mb-2 p-3 @(n.SupersededAt.HasValue ? "opacity-75" : "")">
+            <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <span class="badge @KindBadgeClass(n.Kind)">@n.Kind</span>
+                    @if (n.SupersededAt.HasValue)
+                    {
+                        <span class="badge bg-dark">SUPERSEDED</span>
+                    }
+                    <span class="text-muted small">@n.CreatedAt.ToLocalTime() · @n.ContextDescription</span>
+                </div>
+                @if (!n.SupersededAt.HasValue)
+                {
+                    <button class="btn btn-outline-danger btn-sm" type="button" @onclick="() => SupersedeNoteAsync(n.Id)">Supersede</button>
+                }
             </div>
             <div class="mt-1">@n.Content</div>
             @if (n.Keywords.Any())
@@ -38,14 +107,87 @@ else
 
 @code {
     bool loading = true;
+    bool saving;
+    bool includeSuperseded;
     string? error;
+    string? actionStatus;
+    string? exportedMarkdown;
+    string filterKind = string.Empty;
+    string searchText = string.Empty;
+    string newKind = "Decision";
+    string newMemoryType = "Semantic";
+    string newTagsText = string.Empty;
+    string newContent = string.Empty;
     List<NoteDto> notes = new();
 
-    protected override async Task OnInitializedAsync()
+    IEnumerable<NoteDto> FilteredNotes => notes.Where(n =>
+        (string.IsNullOrWhiteSpace(filterKind) || string.Equals(n.Kind, filterKind, StringComparison.OrdinalIgnoreCase))
+        && (string.IsNullOrWhiteSpace(searchText)
+            || n.Content.Contains(searchText.Trim(), StringComparison.OrdinalIgnoreCase)
+            || n.Tags.Any(t => t.Contains(searchText.Trim(), StringComparison.OrdinalIgnoreCase))));
+
+    protected override async Task OnInitializedAsync() => await ReloadAsync();
+
+    async Task ReloadAsync()
     {
-        try { notes = await Api.ListNotesAsync(100); }
+        loading = true;
+        error = null;
+        try { notes = await Api.ListNotesAsync(100, includeSuperseded); }
         catch (Exception ex) { error = ex.Message; }
         finally { loading = false; }
+    }
+
+    async Task ToggleIncludeSupersededAsync(ChangeEventArgs e)
+    {
+        includeSuperseded = e.Value is bool b && b;
+        await ReloadAsync();
+    }
+
+    async Task AddNoteAsync()
+    {
+        actionStatus = null;
+        if (string.IsNullOrWhiteSpace(newContent))
+        {
+            actionStatus = "Enter note content first.";
+            return;
+        }
+        saving = true;
+        try
+        {
+            var tags = newTagsText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var res = await Api.ImportNoteAsync(newContent, newKind, newMemoryType, tags);
+            newContent = string.Empty;
+            newTagsText = string.Empty;
+            actionStatus = res is null
+                ? "Note submitted."
+                : $"Imported {res.ImportedCount}, skipped {res.SkippedDuplicateCount} duplicate(s), redacted {res.SecretsRedactedCount} secret(s).";
+            await ReloadAsync();
+        }
+        catch (Exception ex) { actionStatus = $"Failed: {ex.Message}"; }
+        finally { saving = false; }
+    }
+
+    async Task SupersedeNoteAsync(Guid id)
+    {
+        actionStatus = null;
+        try
+        {
+            var ok = await Api.DeleteNoteAsync(id);
+            actionStatus = ok ? $"Superseded note {id:N}." : $"Unable to supersede note {id:N}.";
+            await ReloadAsync();
+        }
+        catch (Exception ex) { actionStatus = $"Failed: {ex.Message}"; }
+    }
+
+    async Task ExportMarkdownAsync()
+    {
+        actionStatus = null;
+        try
+        {
+            exportedMarkdown = await Api.ExportNotesMarkdownAsync(string.IsNullOrWhiteSpace(filterKind) ? null : filterKind);
+            actionStatus = "Loaded portable Markdown export below.";
+        }
+        catch (Exception ex) { actionStatus = $"Export failed: {ex.Message}"; }
     }
 
     static string KindBadgeClass(string kind) => kind switch

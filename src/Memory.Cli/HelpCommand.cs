@@ -9,18 +9,23 @@ internal static class HelpCommand
             memory — LLM Memory CLI
 
             Commands:
+              demo       Run the offline example [--json | --compare].
               init       Seed a fresh organization / user / project tenant scope into a clean database
                             and emit the matching Tenant config block for Memory.Mcp.Stdio.
               api-key    Manage Memory.Api bearer-token API keys (create/list/revoke).
-              backup     Dump or restore tenant data (notes, episodes, embeddings, edges, reflections).
+              backup     Dump or restore relational memory, download and verify project ZIPs.
               chat       Conversational REPL against the search pipeline.
               tenants    Schema-per-org foundation: provision / list / drop tenant schemas.
               eval       Retrieval evaluation harness: gen-queries + run (Recall@K + MRR).
               md         Markdown round-trip: export notes / import folder of .md files.
+              skills     Skill library ops: sync published skills to agent skill dirs
+                            (~/.claude/skills + ~/.agents/skills), init-dirs, list.
+              hygiene    Audit active/superseded/stale notes and duplicate relations
+                            (supports --json, --older-than-days, --fail-on-stale for CI).
 
             Examples:
               memory init \
-                --connection-string "Host=localhost;Database=llm_memory;Username=postgres;Password=postgres" \
+                --connection-string "Host=localhost;Database=llm_memory;Username=postgres" \
                 --org "MyOrg" \
                 --user-email "me@example.com" \
                 --user-name "Me" \

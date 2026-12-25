@@ -7,7 +7,7 @@ namespace Memory.Storage.Tests;
 [Collection(nameof(LivePgCollection))]
 public class AgeGraphContextTests(LivePgFixture fixture)
 {
-    [Fact]
+    [LivePgFact]
     public async Task UpsertEntity_CreatesNewNode_OnFirstCall()
     {
         using var _ = fixture.BeginTestScope();
@@ -24,7 +24,7 @@ public class AgeGraphContextTests(LivePgFixture fixture)
         Assert.NotEqual(Guid.Empty, id.Value);
     }
 
-    [Fact]
+    [LivePgFact]
     public async Task UpsertEntity_PreservesId_OnSecondCall()
     {
         using var _ = fixture.BeginTestScope();
@@ -43,7 +43,7 @@ public class AgeGraphContextTests(LivePgFixture fixture)
         Assert.Equal(firstId, secondId);
     }
 
-    [Fact]
+    [LivePgFact]
     public async Task GetEntities_ReturnsByNameFilter()
     {
         using var _ = fixture.BeginTestScope();
@@ -60,7 +60,7 @@ public class AgeGraphContextTests(LivePgFixture fixture)
         Assert.Equal("linus-torvalds", entities[0].Name);
     }
 
-    [Fact]
+    [LivePgFact]
     public async Task AddEdge_AndGetEdges_RoundTrip()
     {
         using var _ = fixture.BeginTestScope();

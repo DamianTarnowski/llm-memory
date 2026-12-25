@@ -97,6 +97,53 @@ public sealed class LlmGatewayRoutingTests
     }
 
     [Fact]
+    public void GetChat_Ziarno_with_empty_task_surfaces_named_setting()
+    {
+        var sp = BuildServices(o =>
+        {
+            o.ChatProvider = LlmProviderKind.Ziarno;
+            o.Ziarno.ChatTask = "";
+        });
+        var gw = sp.GetRequiredService<ILlmGateway>();
+
+        var ex = Assert.ThrowsAny<Exception>(() => gw.GetChat());
+        Assert.Contains("Llm:Ziarno:ChatTask", ex.Message);
+    }
+
+    [Fact]
+    public void GetChat_Ziarno_routes_through_configured_Ziarno_task()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Llm:ChatProvider"] = "Ziarno",
+                ["Llm:Ziarno:ChatTask"] = "memory-chat",
+                ["Ziarno:Providers:openai:Type"] = "openai",
+                ["Ziarno:Providers:openai:ApiKey"] = "sk-test-not-real",
+                ["Ziarno:Models:sol:Provider"] = "openai",
+                ["Ziarno:Models:sol:Model"] = "gpt-6-luna",
+                ["Ziarno:Tasks:memory-rerank:Model"] = "sol",
+                ["Llm:Ziarno:Tasks:Rerank"] = "memory-rerank",
+                ["Ziarno:Tasks:memory-chat:Model"] = "sol",
+            })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddMemoryLlm(config);
+        using var sp = services.BuildServiceProvider();
+
+        var gw = sp.GetRequiredService<ILlmGateway>();
+        var a = gw.GetChat();
+        var b = gw.GetChat();
+
+        Assert.NotNull(a);
+        Assert.Same(a, b);
+        Assert.Same(a, gw.GetChatFor(MemoryOperations.Expand));
+        Assert.NotSame(a, gw.GetChatFor(MemoryOperations.Rerank));
+        Assert.Same(sp.GetRequiredService<Ziarno.IZiarno>().Chat("memory-rerank"),
+            gw.GetChatFor(MemoryOperations.Rerank));
+    }
+
+    [Fact]
     public void Gateway_caches_embeddings_client_across_calls()
     {
         // OpenAI client construction needs an API key but the routing decision

@@ -72,7 +72,7 @@ internal static class InitCommand
               User:         {opts.UserName} <{opts.UserEmail}> ({userId:D})
               Project:      {opts.ProjectName} ({projectId:D})
 
-            Paste this into src/Memory.Mcp.Stdio/appsettings.json under "Tenant":
+            Paste this into src/Memory.Mcp.Stdio/appsettings.Local.json under "Tenant":
 
             {tenantJson}
             """);

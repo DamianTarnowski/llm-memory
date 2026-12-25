@@ -1,0 +1,8 @@
+* text=auto
+*.sh text eol=lf
+*.mjs text eol=lf
+*.json text eol=lf
+*.png binary
+src/Memory.Web/wwwroot/lib/** linguist-vendored=true
+**/Migrations/** linguist-generated=true
+**/packages.lock.json linguist-generated=true

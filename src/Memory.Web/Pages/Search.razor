@@ -67,7 +67,7 @@ else if (result is not null)
                 @if (hit.Provenance is { } p)
                 {
                     @if (p.FromVector) { <span class="badge bg-primary" title="dense vector match — score @p.VectorScore.ToString("0.0000")">vector</span> }
-                    @if (p.FromBm25) { <span class="badge bg-success" title="BM25 fulltext match — score @p.Bm25Score.ToString("0.0000")">bm25</span> }
+                    @if (p.FromBm25) { <span class="badge bg-success" title="PostgreSQL full-text match — score @p.Bm25Score.ToString("0.0000")">full text</span> }
                     @if (p.FromGraph) { <span class="badge bg-info text-dark" title="graph PPR match — score @p.GraphScore.ToString("0.0000")">graph</span> }
                     @if (p.RerankerScore is { } r) { <span class="badge bg-warning text-dark" title="LLM relevance score">rerank: @r.ToString("0.00")</span> }
                 }

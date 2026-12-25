@@ -163,7 +163,7 @@ internal sealed class LlmNoteLinker(
             new(ChatRole.User, $"Note A:\n{sourceContent}\n\nNote B:\n{candidateContent}"),
         };
 
-        var response = await llm.GetChat()
+        var response = await llm.GetChatFor(MemoryOperations.Link)
             .GetResponseAsync<LinkJudgment>(messages, cancellationToken: ct)
             .ConfigureAwait(false);
 

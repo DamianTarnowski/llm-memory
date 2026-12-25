@@ -23,8 +23,43 @@ public static class WebhookEndpoints
 {
     public static void MapWebhooks(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/webhooks/{name}", HandleGenericAsync);
-        app.MapPost("/api/webhooks/slack", HandleSlackAsync);
+        app.MapPost("/api/webhooks/{name}", HandleGenericAsync).RequireRateLimiting("memory-api");
+        app.MapPost("/api/webhooks/slack", HandleSlackAsync).RequireRateLimiting("memory-api");
+    }
+
+    public sealed record SlackSignatureValidation(int StatusCode, string? Error = null);
+
+    public static SlackSignatureValidation ValidateSlackSignature(
+        string? signingSecret,
+        bool isProduction,
+        string? timestampHeader,
+        string? signatureHeader,
+        string body,
+        DateTimeOffset nowUtc)
+    {
+        if (string.IsNullOrEmpty(signingSecret))
+        {
+            return isProduction
+                ? new SlackSignatureValidation(StatusCodes.Status503ServiceUnavailable, "WebhookConnector:SlackSigningSecret is required in Production (fail-closed).")
+                : new SlackSignatureValidation(StatusCodes.Status200OK);
+        }
+
+        if (string.IsNullOrEmpty(timestampHeader) || string.IsNullOrEmpty(signatureHeader))
+            return new SlackSignatureValidation(StatusCodes.Status401Unauthorized, "Missing X-Slack-Request-Timestamp or X-Slack-Signature.");
+
+        var now = nowUtc.ToUnixTimeSeconds();
+        if (!long.TryParse(timestampHeader, out var tsL) || tsL < now - 300 || tsL > now + 300)
+            return new SlackSignatureValidation(StatusCodes.Status401Unauthorized, "Stale or invalid X-Slack-Request-Timestamp.");
+
+        var basestring = $"v0:{timestampHeader}:{body}";
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(signingSecret));
+        var computed = "v0=" + Convert.ToHexStringLower(hmac.ComputeHash(Encoding.UTF8.GetBytes(basestring)));
+        var computedBytes = Encoding.UTF8.GetBytes(computed);
+        var providedBytes = Encoding.UTF8.GetBytes(signatureHeader);
+        if (computedBytes.Length != providedBytes.Length || !CryptographicOperations.FixedTimeEquals(computedBytes, providedBytes))
+            return new SlackSignatureValidation(StatusCodes.Status401Unauthorized, "Invalid Slack HMAC-SHA256 signature.");
+
+        return new SlackSignatureValidation(StatusCodes.Status200OK);
     }
 
     private static async Task<IResult> HandleGenericAsync(
@@ -83,7 +118,9 @@ public static class WebhookEndpoints
 
     private static async Task<IResult> HandleSlackAsync(
         HttpContext httpContext,
+        Memory.Tenancy.ITenantContext tenant,
         IConfiguration configuration,
+        IHostEnvironment env,
         IIngestionPipeline pipeline,
         CancellationToken ct)
     {
@@ -94,26 +131,18 @@ public static class WebhookEndpoints
         httpContext.Request.Body.Position = 0;
 
         var signingSecret = configuration["WebhookConnector:SlackSigningSecret"];
-        if (!string.IsNullOrEmpty(signingSecret))
+        var validation = ValidateSlackSignature(
+            signingSecret,
+            env.IsProduction(),
+            httpContext.Request.Headers["X-Slack-Request-Timestamp"].FirstOrDefault(),
+            httpContext.Request.Headers["X-Slack-Signature"].FirstOrDefault(),
+            body,
+            DateTimeOffset.UtcNow);
+        if (validation.StatusCode != StatusCodes.Status200OK)
         {
-            // https://api.slack.com/authentication/verifying-requests-from-slack
-            var ts = httpContext.Request.Headers["X-Slack-Request-Timestamp"].FirstOrDefault();
-            var sig = httpContext.Request.Headers["X-Slack-Signature"].FirstOrDefault();
-            if (string.IsNullOrEmpty(ts) || string.IsNullOrEmpty(sig))
-            {
-                return Results.Unauthorized();
-            }
-            if (!long.TryParse(ts, out var tsL) || Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - tsL) > 300)
-            {
-                return Results.Unauthorized();
-            }
-            var basestring = $"v0:{ts}:{body}";
-            using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(signingSecret));
-            var computed = "v0=" + Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(basestring))).ToLowerInvariant();
-            if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(computed), Encoding.UTF8.GetBytes(sig)))
-            {
-                return Results.Unauthorized();
-            }
+            return validation.StatusCode == StatusCodes.Status401Unauthorized
+                ? Results.Unauthorized()
+                : Results.Json(new { error = validation.Error }, statusCode: validation.StatusCode);
         }
 
         // URL verification handshake — Slack requires us to echo the challenge.
@@ -126,6 +155,9 @@ public static class WebhookEndpoints
                 var challenge = root.GetProperty("challenge").GetString() ?? "";
                 return Results.Text(challenge);
             }
+
+            // A signed challenge may run without project data. Ingestion always needs a scoped caller.
+            if (tenant.Current is null) return Results.Unauthorized();
 
             // Event callback — extract message events; ignore everything else.
             if (root.TryGetProperty("type", out var t2) && t2.GetString() == "event_callback")

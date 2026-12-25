@@ -27,13 +27,20 @@ public sealed class LlmOptionsTests
     }
 
     [Fact]
-    public void Default_chat_model_is_gpt_5_mini()
+    public void Default_chat_model_is_gpt_6_1_sol_eu()
     {
-        // Drift here = silently bumping the default chat model. Keep it explicit;
-        // bumping should be a deliberate commit, not an oversight.
         var opts = new LlmOptions();
 
-        Assert.Equal("gpt-5-mini", opts.ChatModel);
+        Assert.Equal("gpt-6.1-sol-eu", opts.ChatModel);
+    }
+
+    [Fact]
+    public void Ziarno_default_tasks_are_pinned()
+    {
+        var opts = new LlmOptions();
+
+        Assert.Equal("memory-chat", opts.Ziarno.ChatTask);
+        Assert.Equal("memory-embed", opts.Ziarno.EmbeddingTask);
     }
 
     [Fact]
@@ -43,8 +50,6 @@ public sealed class LlmOptionsTests
 
         Assert.False(opts.GoogleVertex.ImageEmbeddingEnabled);
         Assert.Equal("us-central1", opts.GoogleVertex.ImageEmbeddingRegion);
-        // Empty creds → enabling flag still won't construct an embedder; covered
-        // separately in LlmServiceCollectionExtensions integration.
     }
 
     [Fact]
@@ -52,7 +57,7 @@ public sealed class LlmOptionsTests
     {
         var opts = new LlmOptions();
 
-        Assert.Equal("claude-sonnet-4-6", opts.Anthropic.ChatModelId);
+        Assert.Equal("claude-sonnet-5-5", opts.Anthropic.ChatModelId);
     }
 
     [Fact]
@@ -66,8 +71,6 @@ public sealed class LlmOptionsTests
     [Fact]
     public void Vertex_default_location_is_global()
     {
-        // gemini-3-* preview models live at location=global; regional locations
-        // (us-central1 etc.) return 404. Default must stay global.
         var opts = new LlmOptions();
 
         Assert.Equal("global", opts.GoogleVertex.Location);

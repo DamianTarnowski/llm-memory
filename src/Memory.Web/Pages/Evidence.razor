@@ -1,0 +1,119 @@
+@page "/evidence"
+@using Memory.Domain
+@inject ApiClient Api
+@inject AuthService Auth
+@inject TenantSettings Tenant
+
+<PageTitle>LLM Memory · Evidence</PageTitle>
+
+<h1>Evidence</h1>
+<p>Find verbatim excerpts of active notes. Verify the source again before relying on a quote.</p>
+@if (!Auth.IsAuthenticated && Tenant.ProjectId == Guid.Empty)
+{
+    <p><a href="login">Sign in</a> to search your notes or <a href="demo">try the local example</a>.</p>
+}
+else
+{
+    <form class="row g-3 align-items-end mb-3" @onsubmit="Recall" @onsubmit:preventDefault>
+        <div class="col-lg">
+            <label class="form-label" for="terms">Search terms</label>
+            <input id="terms" class="form-control" maxlength="512" @bind="query" @bind:event="oninput" required />
+        </div>
+        <div class="col-lg-3">
+            <label for="profile" class="form-label">Retrieval</label>
+            <select class="form-select" id="profile" @bind="mode">
+                <option value="text">Full text · No model</option>
+                <option value="hybrid">Hybrid · Uses providers</option>
+            </select>
+        </div>
+        <div class="col-lg-2">
+            <label for="limit" class="form-label">Bytes</label>
+            <input class="form-control" id="limit" type="number" min="256" max="32768" @bind="budget" required />
+        </div>
+        <div class="col-lg-auto">
+            <button type="submit" class="btn btn-primary" disabled="@(busy || string.IsNullOrWhiteSpace(query))">Recall</button>
+        </div>
+    </form>
+}
+
+@if (busy) { <p role="status">Reading active notes…</p> }
+@if (error is not null) { <p role="alert" class="text-danger">@error</p> }
+@if (packet is { } result)
+{
+    <p class="text-muted" role="status">@StateText(result)</p>
+    @foreach (var quote in result.Items)
+    {
+        <article class="card p-3 mb-3" @key="quote.NoteId">
+            <p class="small text-muted">Note <code>@quote.NoteId</code> · @(quote.Partial ? "Partial text" : "Full note") · UTF-16 range [@quote.Start, @quote.End)</p>
+            <p style="white-space: pre-wrap; overflow-wrap: anywhere;">@quote.Text</p>
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+                <button class="btn btn-sm btn-outline-primary" @onclick="() => Inspect(quote, false)" disabled="@busy">Verify quote</button>
+                <button class="btn btn-sm btn-outline-primary" @onclick="() => Inspect(quote, true)" disabled="@busy">Read source</button>
+                @if (checks.TryGetValue(quote.NoteId, out var valid))
+                {
+                    <span role="status">@(valid ? "Verified at last check" : "No longer current or available")</span>
+                }
+            </div>
+            @if (sources.TryGetValue(quote.NoteId, out var source))
+            {
+                <p class="mt-3 mb-0" style="white-space: pre-wrap; overflow-wrap: anywhere;">@source[..quote.Start]<mark>@quote.Text</mark>@source[quote.End..]</p>
+            }
+        </article>
+    }
+}
+
+@code {
+    private string query = "", mode = "text";
+    private int budget = EvidenceWindow.DefaultBytes;
+    private bool busy;
+    private string? error;
+    private EvidencePacket? packet;
+    private readonly Dictionary<Guid, bool> checks = [];
+    private readonly Dictionary<Guid, string> sources = [];
+
+    static string StateText(EvidencePacket result) => result.Status switch
+    {
+        "ok" => $"{result.Items.Count} shown · {result.Omitted} omitted · {result.ToUtf8().Length} bytes",
+        "budget_too_small" => "No complete matching line fits. Increase the byte limit.",
+        "no_matches" => "No active notes matched these terms.",
+        _ => "The retrieval pipeline withheld the results.",
+    };
+
+    async Task Recall()
+    {
+        if (busy) return;
+        busy = true;
+        packet = null;
+        error = null;
+        checks.Clear();
+        sources.Clear();
+        try { packet = await Api.RecallAsync(query, budget, mode); }
+        catch (HttpRequestException) { error = "Recall failed. Check the API connection, project key and retrieval settings."; }
+        finally { busy = false; }
+    }
+
+    async Task Inspect(EvidenceQuote quote, bool readSource)
+    {
+        if (busy) return;
+        busy = true;
+        error = null;
+        checks.Remove(quote.NoteId);
+        sources.Remove(quote.NoteId);
+        try
+        {
+            if (!readSource)
+            {
+                checks[quote.NoteId] = await Api.VerifyQuoteAsync(quote);
+                return;
+            }
+            var note = await Api.GetNoteAsync(quote.NoteId);
+            var current = note is { SupersededAt: null } && note.Id == quote.NoteId &&
+                quote.Start >= 0 && quote.End >= quote.Start && quote.End <= note.Content.Length &&
+                note.Content[quote.Start..quote.End] == quote.Text;
+            checks[quote.NoteId] = current;
+            if (current) sources[quote.NoteId] = note!.Content;
+        }
+        catch (HttpRequestException) { error = "Could not verify this note. Check access and try again."; }
+        finally { busy = false; }
+    }
+}

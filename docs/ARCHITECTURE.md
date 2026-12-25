@@ -1,269 +1,69 @@
-# Architecture
+# How memory flows
 
-How the system actually works, end-to-end. Read this when you want to understand
-why a request lands where it does, what each module owns, and which seams to cut
-along when extending.
+[First run](GETTING-STARTED.md) · [Evidence and measurements](EVIDENCE.md) · [Data handling](PRIVACY.md)
 
-## Module map
+`Memory.Api` serves HTTP and MCP. `Memory.Mcp.Stdio` runs as a separate process with a fixed identity. Both use the same search, ingestion, evidence and procedure services. `Memory.Web` calls the API for real data. Its offline example uses the domain library directly.
 
-```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ Client side                                                                   │
-│   Claude Code CLI / Codex CLI ──stdio──┐                                      │
-│   Cursor / Continue / others   ──stdio──┤                                      │
-│   ChatGPT desktop / agents     ──HTTP──┐│                                      │
-│   Memory.Web (Blazor WASM)     ──HTTP──┤│                                      │
-│                                         ││                                      │
-└─────────────────────────────────────────┼┼──────────────────────────────────────┘
-                                          ▼▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│ Memory.Mcp.Stdio (console exe) │ Memory.Api (ASP.NET Core)                  │
-│                                │                                              │
-│  Tools shared from Memory.Mcp: │  REST + MCP HTTP at /mcp + Blazor static    │
-│  • save_episode                │  + /api/secrets/* (OpenBao admin)           │
-│  • search_memory               │  + /api/eval/* (retrieval eval)             │
-│  • get_entity                  │  + /api/episodes (REST ingest)              │
-│  • reflect                     │  + /api/chat (SSE streaming)                │
-│  • find_related_notes          │  + /api/webhooks/{name,slack}               │
-└────────────────────────────────┴─────────────────────────────────────────────┘
-                                            │
-        ┌───────────────────────────────────┼─────────────────────────────────┐
-        │                                   ▼                                  │
-        │   Memory.Pipeline                                                     │
-        │     • Ingestion: LlmImportanceJudge → LlmExtractor → embedding →     │
-        │                  AGE entity/edge upsert → A-MEM linker (best-effort) │
-        │     • Search: query expansion → vector + BM25 + graph PPR + image-   │
-        │              vector → RRF fuse → time-decay → LLM reranker →         │
-        │              token-budget pack → abstention check                    │
-        │     • Reflect: notes/window → LLM → reflection (or meta-reflection)  │
-        │                                                                       │
-        │   Memory.Llm                                                          │
-        │     • LlmGateway over Microsoft.Extensions.AI                         │
-        │     • Providers: AzureOpenAI / OpenAI / Anthropic / Bedrock / Vertex │
-        │     • IImageDescriber (caption) + IImageEmbedder (cross-modal)       │
-        │                                                                       │
-        │   Memory.Storage                                                      │
-        │     • EF Core 10 + Npgsql + pgvector                                 │
-        │     • TenantConnectionInterceptor sets app.organization_id /         │
-        │       app.project_id GUCs per request → RLS enforces                 │
-        │     • AgeGraphContext: Cypher over Apache AGE (cypher() function)    │
-        │                                                                       │
-        │   Memory.Tenancy                                                      │
-        │     • ITenantContext (AsyncLocal in Api, Fixed in Mcp.Stdio)         │
-        │     • Org → User → Project hierarchy                                 │
-        │                                                                       │
-        │   Memory.Secrets                                                      │
-        │     • IConfigurationSource chain: JSON < OpenBao < Azure KV          │
-        │                                                                       │
-        └───────────────────────────────────┬─────────────────────────────────┘
-                                            ▼
-        ┌───────────────────────────────────────────────────────────────────┐
-        │ PostgreSQL 16 (local WSL2 / Azure Flex Server)                    │
-        │  schema "memory":                                                  │
-        │    organizations, users, memberships, projects                     │
-        │    episodes, notes, note_embeddings (3072 dim vector)              │
-        │    note_entity_mentions, note_relations (A-MEM)                    │
-        │    image_embeddings (1408 dim vector, Vertex multimodal)           │
-        │    reflections, api_keys, tenant_schemas                           │
-        │    note.content_tsv (tsvector trigger for BM25)                    │
-        │  RLS policies on every tenant-scoped table; runtime as memory_app  │
-        │  (NOBYPASSRLS).                                                    │
-        │                                                                    │
-        │  Apache AGE graph "memory_graph":                                  │
-        │    Entity nodes (id, project_id, name, kind, attributes,           │
-        │                  first_seen_at, last_seen_at)                      │
-        │    Edge edges  (id, project_id, relation, properties,              │
-        │                  recorded_at, valid_from, valid_to,                │
-        │                  invalidated_at, source_episode)                   │
-        │  Bi-temporal: every edge tracks both event time + ingestion time. │
-        │                                                                    │
-        │  pgvector cosine search on note_embeddings + image_embeddings.    │
-        └───────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+    A[MCP client] -->|stdio| B[Memory.Mcp.Stdio]
+    A -->|Streamable HTTP| C[Memory.Api]
+    D[Blazor client] -->|REST| C
+    E[CLI] -->|HTTP| C
+    B --> F[Memory.Pipeline]
+    C --> F
+    F --> G[Memory.Storage]
+    G --> H[(PostgreSQL)]
+    F --> I[Memory.Llm]
+    I --> J[Ziarno tasks]
+    I --> K[Direct providers]
+    F --> L[Evidence window]
+    M[Offline demo] --> L
+    E -->|Database commands| H
 ```
 
-## Data flow — `save_episode`
+## What is stored
 
-```
-                                        ┌───────────────────────────────────────┐
-                                        │ Optional input: text + images[]       │
-                                        └───────────────────┬───────────────────┘
-                                                            ▼
-1. SaveFilter (optional)         LlmImportanceJudge: score 0-1, reason
-                                 ───────────────────► drop if < MinScore
-                                                            │ (kept)
-2. Multimodal v1                 IImageDescriber (vision LLM):                │
-                                 image bytes → 100-300 word description        │
-                                 prepend "[image: …]\n<desc>" to content       │
-                                                            ▼
-3. LlmExtractor                  ChatClient w/ schema → ExtractionResult:      │
-                                   notes[]: 1-5 atomic Zettelkasten,          │
-                                            kind ∈ {General, Observation,     │
-                                            Decision, Learning, Error,        │
-                                            Pattern}                          │
-                                   entities[]: name + kind + attributes       │
-                                   relationships[]: from → to via relation    │
-                                   supersedesPriorEdges[]: bi-temporal hints  │
-                                                            ▼
-4. Batched embedding             IEmbeddingGenerator.GenerateAsync(notes)     │
-                                 → 3072-dim vectors per note (one API call)   │
-                                                            ▼
-5. DB insert (transactional)     INSERT episodes, notes, note_embeddings,     │
-                                 note_entity_mentions                          │
-                                                            ▼
-6. AGE upserts                   MERGE Entity nodes (idempotent on name)      │
-                                 CREATE Edge with valid_from = now            │
-                                                            ▼
-7. Bi-temporal supersede         For each supersedesPriorEdges entry:         │
-                                 MATCH old edge → SET invalidated_at = now    │
-                                                            ▼
-8. (optional) Image embed        IImageEmbedder.EmbedImageAsync(bytes)        │
-                                 → 1408-dim vector → image_embeddings row     │
-                                 keyed to first emitted note                  │
-                                                            ▼
-9. A-MEM auto-link (post-commit) For each new note:                           │
-                                  • cosine top-K similar notes (≥ MinSim)     │
-                                  • LLM judges {duplicates, supports, …}      │
-                                  • INSERT note_relations (best-effort)       │
-                                  • if duplicates@high confidence:            │
-                                      mark new note as superseding old one    │
-                                                            ▼
-                                 Returns IngestionResult { episodeId, noteIds,│
-                                 entityIds, skipped, skipReason }             │
-```
+An [episode](../src/Memory.Domain/Memory.cs) is a source event. A note is a reusable piece of information. A note can point to its source episode, but extracted text can paraphrase the source. Imported notes may have no episode. A note's `Kind` identifies a decision, observation, pattern or other shape. Its `MemoryType` distinguishes semantic, episodic, procedural, preference, document and reflection uses.
 
-## Data flow — `search_memory`
+PostgreSQL holds relational rows in `memory`, vector columns for text and images, and the AGE graph in `memory_graph`. Note supersession sets `superseded_at`. Historical reads remain possible. Graph edges also carry recorded and invalidated times and optional validity intervals. This lets the graph distinguish a correction date from the interval a relation described. The evidence tools only check current notes.
 
-```
-                  Query string
-                       │
-                       ▼
-1. Query expansion     LlmQueryExpander.ExpandAsync(q):
-   (optional)            short queries (≤4 words) → [original, variant1, …]
-                         long queries → [original]
-                       │
-                       ▼
-2. Embed variants      One IEmbeddingGenerator call across all variants
-                       → 3072-dim vectors (1 per variant)
-                       │
-                       ▼
-3. Per-variant vector  pgvector cosine on note_embeddings, top-K per variant
-                       │
-                       ▼
-4. Merge variant       RRF inside the vector stream → unified ranked list
-   streams
-                       │
-                       ▼
-5. Other retrievers    BM25 (tsvector + plainto_tsquery) on note.content_tsv
-   (sequential, share  Graph PPR (LlmQueryEntityExtractor → seed PPR over
-   same connection)      active edges → score notes by entity-mention mass)
-                       Image-vector (when Vertex configured): IImageEmbedder.
-                         EmbedTextAsync(q) → cosine vs image_embeddings
-                       │
-                       ▼
-6. RRF fuse            score(note) = Σ 1 / (60 + rank_in_each_stream)
-                       Provenance flags FromVector/FromBm25/FromGraph set
-                       │
-                       ▼
-7. Time-decay (opt)    score *= exp(-ln2 · age_days / HalfLifeDays)
-                       floored at MinMultiplier
-                       │
-                       ▼
-8. LLM reranker        Top-N in single LLM call → relevance scores
-   (optional)          Filter < MinRelevance, sort desc.
-                       │
-                       ▼
-9. Token-budget pack   When MaxTokens set: greedy fill top-by-score until
-   (optional)          Σ chars/3.8 + 32/hit > budget
-                       │
-                       ▼
-10. Abstention check   If top.Count == 0 OR top reranker score < MinTopScore
-                       OR (reranker fell back AND fused score < MinFusedScore)
-                       → return Abstain=true with empty hits + reason
-                       │
-                       ▼
-                   SearchResult { hits, totalCandidates, abstain, abstainReason }
-```
+The API resolves a project key before opening a tenant scope. Stdio gets organization, user and project IDs from configuration. The [connection interceptor](../src/Memory.Storage/Internal/TenantConnectionInterceptor.cs) sets the three PostgreSQL session variables when the connection opens. The runtime role must be subject to row-level security. Graph operations also use project identifiers in the graph layer. Skill automation settings and proposal rows add an individual user condition.
 
-## Module boundaries (what depends on what)
+## Ingestion
 
-```
-Memory.Domain           pure types (typed-id structs, NoteKind, entities)
-                        ↑
-Memory.Tenancy          ITenantContext + AsyncLocal scope
-                        ↑
-Memory.Storage          EF Core, Npgsql, AGE Cypher wrapper
-                        ↑
-Memory.Llm              IChatClient/IEmbeddingGenerator over MEAI
-                        ↑
-Memory.Pipeline         Ingest, search, reflect orchestration
-                        ↑
-Memory.Mcp              Tools (depends on Pipeline + Storage)
-                        ↑                            ↑
-Memory.Mcp.Stdio        Memory.Api                 (host)
-                        ↑
-Memory.Web              Blazor WASM (depends only on ApiClient HTTP)
-```
+| Entry point | What happens |
+| --- | --- |
+| `POST /api/notes/import` | Validate a portable note batch, redact detected secrets, deduplicate active content and write notes. No provider calls. |
+| Typed MCP saves | Write one curated note, skipping extraction. Queue the optional embedding and linking work. |
+| `save_episode` or `POST /api/episodes` | Unless direct mode is requested, run the configured filter and extractor, embed notes in a batch and record source relationships. |
+| `reflect` | Synthesize recent material for a scope. A schedule needs explicit tenants. |
 
-Cross-cutting:
-- **Memory.Secrets** — IConfigurationSource chain (Azure KV → OpenBao → JSON);
-  used by `Memory.Api` only. Memory.Mcp.Stdio reads JSON directly to keep
-  startup latency low.
-- **Memory.ServiceDefaults** — Aspire's shared OpenTelemetry / resilience
-  configuration.
-- **Memory.AppHost** — .NET Aspire 13 orchestration entry point.
+The [backfill channel](../src/Memory.Pipeline/Ingestion/EmbeddingBackfillQueue.cs) is in memory. A successful direct save means the note is durable. It does not guarantee that the embedding exists. Process termination can discard queued work. Use text search until vectors are available. For critical indexing, use synchronous ingestion and verify the resulting embeddings.
 
-## Key invariants
+## Retrieval
 
-1. **Every connection sets tenant GUCs.** `TenantConnectionInterceptor` runs on
-   `ConnectionOpened` and emits `SET app.organization_id = …; SET app.project_id
-   = …`. RLS policies key off these. Without scope, GUCs are
-   `00000000-0000-0000-0000-000000000000` and RLS hides every row.
-2. **Runtime never connects as superuser.** Postgres bypasses RLS for
-   superusers regardless of FORCE. Migrations use `postgres`; runtime uses
-   `memory_app` (NOBYPASSRLS).
-3. **AGE is preloaded.** `shared_preload_libraries = 'age'` in postgresql.conf;
-   the code does NOT issue `LOAD 'age'` (would require superuser).
-4. **Embeddings are write-once.** A note's embedding is generated once at ingest
-   time. Re-embedding is not currently supported — to switch embedding model
-   you must re-ingest from raw episodes.
-5. **Bi-temporal edges are never deleted.** Supersession sets
-   `invalidated_at` instead of dropping the row, so historical state can always
-   be queried with `validAt: <past-timestamp>`.
-6. **Save filter fail-open.** When the importance judge errors (network, model
-   hiccup), the episode is saved rather than dropped. Better to keep too much
-   than to silently drop signal.
-7. **A-MEM linking is best-effort.** Any failure in the post-commit linker
-   logs a warning but doesn't tank the ingest. The episode + notes + entities
-   already committed.
+1. **Resolve the query.** An explicit route takes precedence over the optional model router. The default search path uses the original query. The text evidence route supplies an explicit full-text-only route.
+2. **Collect candidates.** [Hybrid search](../src/Memory.Pipeline/Search/HybridSearchPipeline.cs) can collect cosine neighbors, PostgreSQL full-text matches, graph PageRank candidates and optional image similarity. Streams share a database connection and run in sequence. Full text uses `plainto_tsquery('simple', …)` and `ts_rank`. Older wire names contain `Bm25` for compatibility.
+3. **Fuse ranks.** [Weighted reciprocal rank fusion](../src/Memory.Pipeline/Search/RrfFuser.cs) adds `weight / (60 + rank)` for each contributing stream. Multiple vector variants are fused before the cross-stream merge. The image stream currently shares vector provenance.
+4. **Order and filter.** Time decay and a model reranker are optional. A reranker failure falls back to fused ordering. No candidates or a low reranker score can produce an explicit abstention.
+5. **Produce an answer for the caller.** `search_memory` returns ranked notes and provenance. `recall_evidence` re-reads current notes after ranking and packs source ranges under an exact serialized byte budget. `verify_memory_quote` checks the supplied range on a fresh read.
 
-## Where state lives
+The evidence layer is deliberately separate from ranking. [The comparison](EVIDENCE.md#comparison) holds the candidate constant, so a packing failure cannot masquerade as a retrieval failure.
 
-- **Postgres `memory` schema** — all relational + vector data
-- **Postgres `memory_graph` schema** — AGE graph storage
-- **OpenBao file backend** — `/opt/openbao/data` (WSL2-side); persisted across
-  reboots, **must be re-unsealed manually after a hard restart**
-- **Azure Key Vault** — your KV instance, accessed via DefaultAzureCredential
-- **WSL2 home** — `~/.config/openbao-dev-creds.json` (mode 600) holds dev
-  unseal key + root token
-- **Windows AppData** — `%APPDATA%\gcloud\application_default_credentials.json`
-  for Vertex ADC
-- **In-memory** — `AmbientTenantContext` (AsyncLocal) tenant scope per request
+## Procedures and automation
 
-## Operational gotchas (in one place)
+[SkillAutomation](../src/Memory.Pipeline/Skills/SkillAutomation.cs) records private proposals separately from shared procedures. An application or reversal checks the expected version while the database row is locked. The version snapshot, state transition and audit entries are committed together. Embedding refresh happens after commit. [Skill settings and behavior](SKILLS.md) describe user controls.
 
-- WSL2 idles after some minutes → PG stops responding → arm a keepalive
-  with `wsl -d Ubuntu --exec sleep 7200 &` before long sessions.
-- DefaultAzureCredential picks `~/.azure` by default. If your Key Vault lives
-  on a different subscription than your default `az login`, set
-  `AZURE_CONFIG_DIR` to the alternate config directory (e.g.
-  `AZURE_CONFIG_DIR=$HOME/.azure-other`).
-- AGE Cypher rejects `:` in JSONB property keys; use `--` or `__` and the
-  connectors rewrite back to `:` for IConfiguration.
-- Postgres generated columns reject `to_tsvector` (STABLE not IMMUTABLE) —
-  `notes.content_tsv` is maintained by a trigger instead.
-- EF Core can't translate `List<TypedId>.Contains(...)` over value-converted
-  IDs. Workaround: project to `Id.Value` array and use raw SQL with `id =
-  ANY(@ids)`, or fetch then filter in-memory.
-- `::deep` in Blazor scoped CSS compiles to a descendant combinator — does
-  not match the top-level element of the same .razor file. Use plain selectors
-  for top-level elements.
+## Repository map
+
+| Path | Responsibility |
+| --- | --- |
+| [Memory.Domain](../src/Memory.Domain) | Identifiers, notes, skills, evidence and portable archive verification |
+| [Memory.Tenancy](../src/Memory.Tenancy) · [Memory.Storage](../src/Memory.Storage) | Request scope, EF Core mappings, migrations, graph and vectors |
+| [Memory.Llm](../src/Memory.Llm) · [Memory.Pipeline](../src/Memory.Pipeline) | Provider tasks, search, ingestion, linking, reflections and skill synthesis |
+| [Memory.Mcp](../src/Memory.Mcp) · [Memory.Mcp.Stdio](../src/Memory.Mcp.Stdio) | Tools, resources, prompts and local transport |
+| [Memory.Api](../src/Memory.Api) · [Memory.Web](../src/Memory.Web) · [Memory.Cli](../src/Memory.Cli) | HTTP, browser and command line |
+| [Memory.Secrets](../src/Memory.Secrets) · [Memory.ServiceDefaults](../src/Memory.ServiceDefaults) | Optional secret sources and instrumentation |
+| [Memory.AppHost](../Memory.AppHost) | Optional orchestration of the API using an external `memorydb` connection |
+| [examples](../examples) · [tests](../tests) | Reproducible examples and automated checks |

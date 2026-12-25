@@ -1,0 +1,2 @@
+http › smoke.spec.mjs › root, OpenAPI and Kombajn health endpoints respond cleanly
+http › smoke.spec.mjs › fail-closed auth rejects invalid bearer key and admin-only secrets endpoint

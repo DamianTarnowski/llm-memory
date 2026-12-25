@@ -5,7 +5,21 @@ window.memoryGraph = (() => {
         if (cy) { try { cy.destroy(); } catch { } cy = null; }
     }
 
-    function render(containerId, nodes, edges) {
+    let library;
+    async function render(containerId, nodes, edges) {
+        if (!window.cytoscape) {
+            library ??= new Promise((resolve, reject) => {
+                const script = document.createElement('script');
+                script.src = 'https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js';
+                script.onload = resolve;
+                script.onerror = () => {
+                    library = undefined;
+                    reject(new Error('Cannot load the graph renderer.'));
+                };
+                document.head.appendChild(script);
+            });
+            await library;
+        }
         const container = document.getElementById(containerId);
         if (!container) return;
         destroy();

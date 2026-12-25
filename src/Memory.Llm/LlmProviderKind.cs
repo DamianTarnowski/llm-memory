@@ -7,4 +7,5 @@ public enum LlmProviderKind
     AwsBedrock = 2,
     GoogleVertex = 3,
     Anthropic = 4,
+    Ziarno = 5,
 }

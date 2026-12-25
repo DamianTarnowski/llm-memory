@@ -9,34 +9,51 @@ using Npgsql;
 namespace Memory.Storage.Tests;
 
 /// <summary>
-/// Provisions a clean Postgres database (drop + create + migrate + AGE setup + tenant seed)
+/// Provisions a clean Postgres database (unique name, AGE setup, migrations and tenant seed)
 /// per test session. Shared across all tests in the LivePg collection.
 /// </summary>
 public sealed class LivePgFixture : IAsyncLifetime
 {
-    // Test DB lives on the user's local Postgres. Password comes from
-    // MEMORY_TEST_PG_PASSWORD env var (set in your shell or test runner config).
-    // Defaults to "postgres" so a fresh checkout running against a default-installed
-    // Postgres works without further env setup.
-    private static readonly string Pwd = Environment.GetEnvironmentVariable("MEMORY_TEST_PG_PASSWORD") ?? "postgres";
-    private static readonly string Port = Environment.GetEnvironmentVariable("MEMORY_TEST_PG_PORT") ?? "5435";
-    private static readonly string AdminConnString = $"Host=localhost;Port={Port};Database=postgres;Username=postgres;Password={Pwd}";
-    public const string TestDbName = "llm_memory_test";
-    public string ConnectionString => $"Host=localhost;Port={Port};Database={TestDbName};Username=postgres;Password={Pwd}";
+    private static readonly string Host = Environment.GetEnvironmentVariable("MEMORY_TEST_PG_HOST") ?? "localhost";
+    private static readonly string UserName = Environment.GetEnvironmentVariable("MEMORY_TEST_PG_USER") ?? "postgres";
+    private static readonly string? Password = Environment.GetEnvironmentVariable("MEMORY_TEST_PG_PASSWORD");
+    private static readonly int Port = int.Parse(Environment.GetEnvironmentVariable("MEMORY_TEST_PG_PORT") ?? "5435");
+    private static string Connection(string database, string user, string? password) =>
+        new NpgsqlConnectionStringBuilder
+        {
+            Host = Host, Port = Port, Database = database, Username = user, Password = password,
+            Pooling = false,
+        }.ConnectionString;
+    private static readonly string AdminConnString = Connection("postgres", UserName, Password);
+    public static readonly string TestDbName = $"llm_memory_test_{Guid.NewGuid():N}";
+    public string ConnectionString => Connection(TestDbName, UserName, Password);
+    private bool created;
+
+    // Non-superuser runtime connection (NOBYPASSRLS) so PostgreSQL enforces RLS policies
+    // identically to production (superuser postgres always bypasses FORCE ROW LEVEL SECURITY).
+    private string _runtimeConnectionString = string.Empty;
+    public string AppConnectionString => string.IsNullOrEmpty(_runtimeConnectionString) ? ConnectionString : _runtimeConnectionString;
 
     public OrganizationId Org { get; } = new(Guid.Parse("a1111111-1111-1111-1111-111111111111"));
     public UserId User { get; } = new(Guid.Parse("a2222222-2222-2222-2222-222222222222"));
     public ProjectId Project { get; } = new(Guid.Parse("a3333333-3333-3333-3333-333333333333"));
 
+    public OrganizationId SecondOrg { get; } = new(Guid.Parse("b1111111-1111-1111-1111-111111111111"));
+    public UserId SecondUser { get; } = new(Guid.Parse("b2222222-2222-2222-2222-222222222222"));
+    public ProjectId SecondProject { get; } = new(Guid.Parse("b3333333-3333-3333-3333-333333333333"));
+
     public ServiceProvider Services { get; private set; } = null!;
 
     public async Task InitializeAsync()
     {
-        await ResetDatabaseAsync();
+        if (Environment.GetEnvironmentVariable("MEMORY_TEST_PG") != "1") return;
+        await CreateDatabaseAsync();
+        created = true;
         await BootstrapAgeAndExtensionsAsync();
-        BuildServiceProvider();
-        await ApplyMigrationsAsync();
+        await ApplyMigrationsAsAdminAsync();
         await SeedTenantAsync();
+        _runtimeConnectionString = await ResolveRuntimeConnectionStringAsync();
+        BuildServiceProvider();
     }
 
     public async Task DisposeAsync()
@@ -45,14 +62,18 @@ public sealed class LivePgFixture : IAsyncLifetime
         {
             await Services.DisposeAsync();
         }
+        if (created)
+        {
+            await using var conn = new NpgsqlConnection(AdminConnString);
+            await conn.OpenAsync();
+            await Exec(conn, $"DROP DATABASE {TestDbName};");
+        }
     }
 
-    private static async Task ResetDatabaseAsync()
+    private static async Task CreateDatabaseAsync()
     {
         await using var conn = new NpgsqlConnection(AdminConnString);
         await conn.OpenAsync();
-        await Exec(conn, $"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{TestDbName}' AND pid <> pg_backend_pid();");
-        await Exec(conn, $"DROP DATABASE IF EXISTS {TestDbName};");
         await Exec(conn, $"CREATE DATABASE {TestDbName};");
     }
 
@@ -87,7 +108,7 @@ public sealed class LivePgFixture : IAsyncLifetime
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Storage:ConnectionString"] = ConnectionString,
+                ["Storage:ConnectionString"] = AppConnectionString,
                 ["Storage:GraphName"] = "memory_graph",
                 ["Storage:Schema"] = "memory",
             })
@@ -101,9 +122,23 @@ public sealed class LivePgFixture : IAsyncLifetime
         Services = services.BuildServiceProvider();
     }
 
-    private async Task ApplyMigrationsAsync()
+    private async Task ApplyMigrationsAsAdminAsync()
     {
-        using var scope = Services.CreateScope();
+        var adminConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Storage:ConnectionString"] = ConnectionString,
+                ["Storage:GraphName"] = "memory_graph",
+                ["Storage:Schema"] = "memory",
+            })
+            .Build();
+
+        var adminServices = new ServiceCollection();
+        adminServices.AddSingleton<IConfiguration>(adminConfig);
+        adminServices.AddMemoryTenancy();
+        adminServices.AddMemoryStorage(adminConfig);
+        await using var sp = adminServices.BuildServiceProvider();
+        using var scope = sp.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<MemoryDbContext>();
         await db.Database.MigrateAsync();
     }
@@ -124,8 +159,61 @@ public sealed class LivePgFixture : IAsyncLifetime
                 VALUES ('{Org.Value:D}', '{User.Value:D}', 0, now());
             INSERT INTO memory.projects (id, organization_id, slug, name, embedding_model, created_at)
                 VALUES ('{Project.Value:D}', '{Org.Value:D}', 'test-project', 'Test Project', 'text-embedding-3-large', now());
+
+            SET app.organization_id = '{SecondOrg.Value:D}';
+            SET app.project_id = '{SecondProject.Value:D}';
+            INSERT INTO memory.organizations (id, slug, name, created_at)
+                VALUES ('{SecondOrg.Value:D}', 'second-org', 'Second Org', now());
+            INSERT INTO memory.users (id, email, display_name, created_at)
+                VALUES ('{SecondUser.Value:D}', 'second@example.com', 'Second User', now());
+            INSERT INTO memory.memberships (organization_id, user_id, role, granted_at)
+                VALUES ('{SecondOrg.Value:D}', '{SecondUser.Value:D}', 0, now());
+            INSERT INTO memory.projects (id, organization_id, slug, name, embedding_model, created_at)
+                VALUES ('{SecondProject.Value:D}', '{SecondOrg.Value:D}', 'second-project', 'Second Project', 'text-embedding-3-large', now());
+
+            -- Ensure memory_app has full DML grants if role exists
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'memory_app') THEN
+                    EXECUTE 'GRANT USAGE ON SCHEMA memory TO memory_app';
+                    EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA memory TO memory_app';
+                    EXECUTE 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA memory TO memory_app';
+                    IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'ag_catalog') THEN
+                        EXECUTE 'GRANT USAGE ON SCHEMA ag_catalog TO memory_app';
+                        EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ag_catalog TO memory_app';
+                        EXECUTE 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ag_catalog TO memory_app';
+                    END IF;
+                    IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'memory_graph') THEN
+                        EXECUTE 'GRANT USAGE, CREATE ON SCHEMA memory_graph TO memory_app';
+                        EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA memory_graph TO memory_app';
+                        EXECUTE 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA memory_graph TO memory_app';
+                        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND rolsuper) THEN
+                            EXECUTE 'ALTER SCHEMA memory_graph OWNER TO memory_app';
+                            IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'memory_graph' AND c.relname = '_ag_label_vertex') THEN
+                                EXECUTE 'ALTER TABLE memory_graph._ag_label_vertex OWNER TO memory_app';
+                            END IF;
+                            IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'memory_graph' AND c.relname = '_ag_label_edge') THEN
+                                EXECUTE 'ALTER TABLE memory_graph._ag_label_edge OWNER TO memory_app';
+                            END IF;
+                        END IF;
+                    END IF;
+                END IF;
+            END $$;
             """;
         await cmd.ExecuteNonQueryAsync();
+    }
+
+    private async Task<string> ResolveRuntimeConnectionStringAsync()
+    {
+        var appUser = Environment.GetEnvironmentVariable("MEMORY_TEST_PG_APP_USER") ?? "memory_app";
+        var connectionString = Connection(TestDbName, appUser, Environment.GetEnvironmentVariable("MEMORY_TEST_PG_APP_PASSWORD"));
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user;";
+        if (await cmd.ExecuteScalarAsync() is not false)
+            throw new InvalidOperationException("The test runtime role must be subject to row-level security.");
+        return connectionString;
     }
 
     public IDisposable BeginTestScope()
@@ -133,7 +221,22 @@ public sealed class LivePgFixture : IAsyncLifetime
         var tenant = Services.GetRequiredService<ITenantContext>();
         return tenant.BeginScope(new TenantScope(Org, User, Project));
     }
+
+    public IDisposable BeginSecondTenantScope()
+    {
+        var tenant = Services.GetRequiredService<ITenantContext>();
+        return tenant.BeginScope(new TenantScope(SecondOrg, SecondUser, SecondProject));
+    }
 }
 
 [CollectionDefinition(nameof(LivePgCollection))]
 public sealed class LivePgCollection : ICollectionFixture<LivePgFixture> { }
+
+public sealed class LivePgFactAttribute : FactAttribute
+{
+    public LivePgFactAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("MEMORY_TEST_PG") != "1")
+            Skip = "Set MEMORY_TEST_PG=1 on a disposable PostgreSQL 17 test cluster with AGE and pgvector.";
+    }
+}

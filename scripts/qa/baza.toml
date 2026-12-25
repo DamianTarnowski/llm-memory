@@ -1,0 +1,26 @@
+# Temporary PostgreSQL 17 database for the HTTP checks.
+
+[template]
+project = "llmmemory"
+extensions = ["vector"]
+
+[template.seed_config]
+schemat = "EF Core 11 MemoryDbContext (pgvector + FTS + skills + api_keys)"
+seed = "synthetic data created by each test"
+
+[template.role]
+connection_limit = 50
+
+[template.fill]
+commands = [
+  ["/usr/bin/dotnet", "Memory.Api.dll", "--kombajn-migrate"],
+]
+cwd = "."
+connection_env = "Storage__ConnectionString"
+key_files = [".kombajn-publish.sha256"]
+timeout_seconds = 300
+
+[template.fill.env]
+ASPNETCORE_ENVIRONMENT = "Testing"
+DOTNET_CLI_TELEMETRY_OPTOUT = "1"
+DOTNET_NOLOGO = "1"

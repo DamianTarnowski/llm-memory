@@ -105,7 +105,7 @@ internal sealed class PprGraphRetriever(
         // so query via raw Guid array passed to PG `id = ANY(@ids)`.
         var topGuidArray = topIds.Select(i => i.Value).ToArray();
         var raw = await db.Notes
-            .FromSqlInterpolated($"SELECT * FROM memory.notes WHERE superseded_at IS NULL AND id = ANY({topGuidArray})")
+            .FromSql($"SELECT * FROM memory.notes WHERE superseded_at IS NULL AND id = ANY({topGuidArray})")
             .Select(n => new { n.Id, n.Content })
             .ToListAsync(ct).ConfigureAwait(false);
         var contentLookup = raw.ToDictionary(n => n.Id, n => n.Content);
@@ -138,7 +138,7 @@ internal sealed class PprGraphRetriever(
 
         try
         {
-            var response = await llm.GetChat()
+            var response = await llm.GetChatFor(MemoryOperations.Graph)
                 .GetResponseAsync<HintResponse>(messages, options: chatOptions, cancellationToken: ct)
                 .ConfigureAwait(false);
             return response.Result?.Hints?

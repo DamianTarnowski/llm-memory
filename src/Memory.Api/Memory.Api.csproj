@@ -16,15 +16,20 @@
     <ProjectReference Include="..\Memory.Tenancy\Memory.Tenancy.csproj" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <UserSecretsId>llm-memory-api</UserSecretsId>
+  </PropertyGroup>
   <ItemGroup>
-    <None Update="appsettings.Local.json" Condition="Exists('appsettings.Local.json')">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
+    <Content Update="appsettings.Local.json" CopyToPublishDirectory="Never" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Memory.Api.Tests" />
   </ItemGroup>
 
+  <!-- The optional QA checkout receives SDK references from kombajn sync. -->
+  <PropertyGroup Condition="Exists('$(MSBuildThisFileDirectory)../../nuget/kombajn.props')">
+    <DefineConstants>$(DefineConstants);KOMBAJN</DefineConstants>
+  </PropertyGroup>
 </Project>
 

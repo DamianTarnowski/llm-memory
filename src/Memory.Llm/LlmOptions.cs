@@ -5,7 +5,7 @@ public sealed class LlmOptions
     public const string SectionName = "Llm";
 
     public LlmProviderKind ChatProvider { get; set; } = LlmProviderKind.AzureOpenAI;
-    public string ChatModel { get; set; } = "gpt-5-mini";
+    public string ChatModel { get; set; } = "gpt-6.1-sol-eu";
     public LlmProviderKind EmbeddingProvider { get; set; } = LlmProviderKind.OpenAI;
     public string EmbeddingModel { get; set; } = "text-embedding-3-large";
     public int EmbeddingDimensions { get; set; } = 3072;
@@ -15,6 +15,7 @@ public sealed class LlmOptions
     public BedrockSettings AwsBedrock { get; set; } = new();
     public VertexSettings GoogleVertex { get; set; } = new();
     public AnthropicSettings Anthropic { get; set; } = new();
+    public ZiarnoSettings Ziarno { get; set; } = new();
 
     public sealed class AzureOpenAiSettings
     {
@@ -61,6 +62,18 @@ public sealed class LlmOptions
     public sealed class AnthropicSettings
     {
         public string ApiKey { get; set; } = string.Empty;
-        public string ChatModelId { get; set; } = "claude-sonnet-4-6";
+        public string ChatModelId { get; set; } = "claude-sonnet-5-5";
+    }
+
+    public sealed class ZiarnoSettings
+    {
+        /// <summary>Task name configured under Ziarno:Tasks for chat/extraction/reranking.</summary>
+        public string ChatTask { get; set; } = "memory-chat";
+
+        /// <summary>Optional task names per operation. All other operations use ChatTask.</summary>
+        public Dictionary<string, string> Tasks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Entry under Ziarno:Embeddings for the storage vector space.</summary>
+        public string EmbeddingTask { get; set; } = "memory-embed";
     }
 }

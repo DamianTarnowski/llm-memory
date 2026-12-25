@@ -1,23 +1,28 @@
 #!/bin/bash
 # Comprehensive E2E smoke test for Memory.Api covering the full hybrid search pipeline:
-# vector + BM25 + graph PPR fusion, LLM reranker, time-decay, query expansion, faceted
+# vector + full text + graph PPR fusion, LLM reranker, time-decay, query expansion, faceted
 # filters, and per-stream provenance reporting.
 #
 # Prerequisites:
-#   - Memory.Api running at $API_URL (default http://localhost:5566)
+#   - Memory.Api running at $API_URL (default http://localhost:5221)
 #   - WSL2 PG with the seeded dev tenant
 #   - LLM creds wired in src/Memory.Api/appsettings.Local.json
 #
-# Optional env vars:
-#   API_URL           — override API base (default http://localhost:5566)
-#   ORG_ID/USR_ID/PRJ — override the tenant scope (defaults match dev seed)
+# Environment settings:
+#   API_URL           — override API base (default http://localhost:5221)
+#   ORG_ID/USR_ID/PRJ — required IDs for development tenant headers
 
 set -euo pipefail
 
-API_URL="${API_URL:-http://localhost:5566}"
-ORG_ID="${ORG_ID:-90eb678a-e86d-47d0-897c-9f5918952d8b}"
-USR_ID="${USR_ID:-2361fe5e-09d1-4c1d-b316-dab99acb9aba}"
-PRJ_ID="${PRJ_ID:-b675f6dd-8aba-4f2a-8ab9-1cb40fa5529a}"
+if [[ "${RUN_LIVE_TESTS:-}" != "1" ]]; then
+    echo "This script uses a real provider and may write data. Use a disposable project and set RUN_LIVE_TESTS=1." >&2
+    exit 2
+fi
+
+API_URL="${API_URL:-http://localhost:5221}"
+ORG_ID="${ORG_ID:?Set ORG_ID for a disposable development project}"
+USR_ID="${USR_ID:?Set USR_ID for the development user}"
+PRJ_ID="${PRJ_ID:?Set PRJ_ID for the development project}"
 
 HDR=(
     -H "X-Memory-Org-Id: $ORG_ID"
@@ -28,8 +33,8 @@ HDR=(
 PASS=0
 FAIL=0
 
-pass() { echo "  ✓ $1"; PASS=$((PASS+1)); }
-fail() { echo "  ✗ $1"; FAIL=$((FAIL+1)); }
+pass() { echo "  PASS $1"; PASS=$((PASS+1)); }
+fail() { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
 
 step() { echo ""; echo "== $1 =="; }
 
@@ -112,21 +117,20 @@ ABSTAIN=$(curl -sf "${HDR[@]}" -H "Content-Type: application/json" "$API_URL/api
 # ---------------------------------------------------------------------------
 step "Tenancy isolation (RLS)"
 # ---------------------------------------------------------------------------
-# Without tenant headers OR a bearer the API has no scope; RLS should hide all rows.
-# This only works if the API connects as a NOBYPASSRLS role (memory_app), not postgres.
-NO_HEADERS=$(curl -sf "$API_URL/api/notes?limit=5" | python -c "import sys,json; print(len(json.load(sys.stdin)))")
-[[ "$NO_HEADERS" == "0" ]] && pass "no headers → 0 notes (RLS enforces)" \
-    || fail "no headers → $NO_HEADERS notes (RLS bypassed — API likely connected as superuser)"
+# Unauthenticated requests stop before database reads.
+NO_HEADERS=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/api/notes?limit=5")
+[[ "$NO_HEADERS" == "401" ]] && pass "missing credentials return HTTP 401" || fail "missing credentials returned $NO_HEADERS"
 
 # With wrong project_id headers, no rows should match.
 WRONG=$(curl -sf -H "X-Memory-Org-Id: $ORG_ID" -H "X-Memory-User-Id: $USR_ID" \
-    -H "X-Memory-Project-Id: 00000000-0000-0000-0000-000000000000" \
+    -H "X-Memory-Project-Id: ffffffff-0000-4000-8000-000000000001" \
     "$API_URL/api/notes?limit=5" | python -c "import sys,json; print(len(json.load(sys.stdin)))")
 [[ "$WRONG" == "0" ]] && pass "wrong project_id → 0 notes" \
     || fail "wrong project_id leaked $WRONG notes"
 
 # Bad bearer should 401 (not 200, not silently fall through).
-BAD=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer memk_invalid_test_xyz" "$API_URL/api/health")
+INVALID_TOKEN="invalid-test-$RANDOM"
+BAD=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $INVALID_TOKEN" "$API_URL/api/health")
 [[ "$BAD" == "401" ]] && pass "invalid bearer → HTTP 401" || fail "invalid bearer → HTTP $BAD"
 
 # ---------------------------------------------------------------------------

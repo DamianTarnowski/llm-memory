@@ -48,7 +48,7 @@ internal sealed class LlmReranker(
 
         try
         {
-            var response = await llm.GetChat()
+            var response = await llm.GetChatFor(MemoryOperations.Rerank)
                 .GetResponseAsync<RerankResponse>(messages, options: chatOptions, cancellationToken: ct)
                 .ConfigureAwait(false);
 
@@ -80,7 +80,7 @@ internal sealed class LlmReranker(
                         : new SearchHitProvenance(false, false, false, 0, 0, 0, x.score)))
                 .ToList();
 
-            return reranked.Count > 0 ? reranked : candidates;
+            return reranked;
         }
         catch (Exception ex)
         {

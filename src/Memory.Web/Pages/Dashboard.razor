@@ -3,7 +3,19 @@
 
 <PageTitle>Memory — Dashboard</PageTitle>
 
-<h1>Dashboard</h1>
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <h1 class="mb-0">Dashboard</h1>
+    <div class="d-flex gap-2 align-items-center" data-dashboard-ops="true">
+        <button class="btn btn-sm btn-outline-primary" type="button" @onclick="PrepareBackupZipAsync" disabled="@preparingBackup">
+            @(preparingBackup ? "Preparing Backup…" : "Prepare Authenticated Backup (.zip)")
+        </button>
+        @if (!string.IsNullOrEmpty(backupZipDataUrl))
+        {
+            <a class="btn btn-sm btn-success" download="@backupFileName" href="@backupZipDataUrl">Save @backupFileName (@backupSizeKb KB)</a>
+        }
+        <a class="btn btn-sm btn-outline-secondary" href="/notes">Notes &amp; Export</a>
+    </div>
+</div>
 
 @if (loading)
 {
@@ -37,6 +49,14 @@ else
             <div class="stat-value">@reflections.Count</div>
             <div class="stat-label">Reflections</div>
         </div>
+        @if (hygiene is not null || staleNotes is not null || hygieneSummary is not null)
+        {
+            <div class="stat-card stat-warning" data-hygiene-summary="true">
+                <div class="stat-value">@(hygieneSummary?.Status ?? ((staleNotes?.StaleCount ?? 0) + (hygiene?.SupersededNotes.Count ?? 0)).ToString())</div>
+                <div class="stat-label">Hygiene Status</div>
+                <div class="stat-sub">@(staleNotes?.StaleCount ?? hygieneSummary?.StaleCount ?? 0) stale (&gt;@(staleThresholdDays)d) · @(hygiene?.SupersededNotes.Count ?? hygieneSummary?.SupersededCount ?? 0) superseded · @(hygiene?.DuplicateRelations.Count ?? hygieneSummary?.DuplicateRelationCount ?? 0) dup links</div>
+            </div>
+        }
     </div>
 
     <div class="row mt-4">
@@ -145,17 +165,76 @@ else
             </div>
         </div>
     </div>
+
+    <div class="row mt-3">
+        <div class="col-12">
+            <div class="card p-3" data-stale-cleanup="true">
+                <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                    <h5 class="mb-0">Stale Notes Cleanup (&gt;@(staleThresholdDays)d)</h5>
+                    <div class="d-flex align-items-center gap-2">
+                        <label class="small text-muted mb-0" for="stale-days-select">Threshold:</label>
+                        <select id="stale-days-select" class="form-select form-select-sm" style="width:auto" value="@staleThresholdDays" @onchange="OnStaleDaysChangedAsync">
+                            <option value="30">30 days</option>
+                            <option value="60">60 days</option>
+                            <option value="90">90 days</option>
+                            <option value="180">180 days</option>
+                        </select>
+                    </div>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(cleanupStatus))
+                {
+                    <div class="alert alert-info py-1 px-2 small mb-2">@cleanupStatus</div>
+                }
+                @if (staleNotes is null || !staleNotes.HasData)
+                {
+                    <p class="text-muted small mb-0">No active notes in scope (empty store — fail-closed).</p>
+                }
+                else if (staleNotes.Items.Count == 0)
+                {
+                    <p class="text-muted small mb-0">All @staleNotes.TotalActiveCount active notes are fresher than @staleThresholdDays days.</p>
+                }
+                else
+                {
+                    <p class="text-muted small mb-2">
+                        @staleNotes.StaleCount of @staleNotes.TotalActiveCount active notes (@(staleNotes.StaleRatioPercent?.ToString("0.0") ?? "0.0")%) exceed @staleThresholdDays days:
+                    </p>
+                    <ul class="list-group list-group-flush">
+                        @foreach (var item in staleNotes.Items.Take(10))
+                        {
+                            <li class="list-group-item px-0 py-2 d-flex justify-content-between align-items-center gap-2">
+                                <div>
+                                    <span class="badge bg-secondary me-1">@item.Kind</span>
+                                    <span class="small">@Truncate(item.Content, 140)</span>
+                                    <div class="text-muted small">Created @item.CreatedAt.UtcDateTime.ToString("yyyy-MM-dd") UTC</div>
+                                </div>
+                                <button class="btn btn-sm btn-outline-danger" type="button" @onclick="() => SupersedeStaleNoteAsync(item.Id)">Supersede</button>
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+        </div>
+    </div>
 }
 
 @code {
     bool loading = true;
+    bool preparingBackup;
     string? error;
+    string? cleanupStatus;
+    string? backupZipDataUrl;
+    string backupFileName = "llm-memory-backup.zip";
+    int backupSizeKb;
+    int staleThresholdDays = 90;
 
     List<EpisodeDto> episodes = new();
     List<NoteDto> notes = new();
     List<EntityDto> entities = new();
     List<EdgeDto> edges = new();
     List<ReflectionDto> reflections = new();
+    MemoryHygieneDto? hygiene;
+    HygieneSummaryDto? hygieneSummary;
+    StaleNotesDto? staleNotes;
 
     int activeEdges;
     int invalidatedEdges;
@@ -174,6 +253,9 @@ else
             entities = await Api.ListEntitiesAsync(limit: 200);
             edges = await Api.ListEdgesAsync(1000);
             reflections = await Api.ListReflectionsAsync(20);
+            try { hygiene = await Api.GetHygieneAsync(20); } catch { /* optional on older API */ }
+            try { hygieneSummary = await Api.GetHygieneSummaryAsync(staleThresholdDays); } catch { /* optional on older API */ }
+            try { staleNotes = await Api.GetStaleNotesAsync(staleThresholdDays, 20); } catch { /* optional on older API */ }
 
             activeEdges = edges.Count(e => e.InvalidatedAt is null);
             invalidatedEdges = edges.Count - activeEdges;
@@ -189,6 +271,67 @@ else
         {
             loading = false;
         }
+    }
+
+    async Task PrepareBackupZipAsync()
+    {
+        preparingBackup = true;
+        cleanupStatus = null;
+        try
+        {
+            var bytes = await Api.DownloadBackupZipAsync();
+            backupFileName = $"llm-memory-backup-{DateTime.UtcNow:yyyyMMdd-HHmm}.zip";
+            backupSizeKb = Math.Max(1, (bytes.Length + 1023) / 1024);
+            backupZipDataUrl = $"data:application/zip;base64,{Convert.ToBase64String(bytes)}";
+            try
+            {
+                var verify = await Api.VerifyBackupZipAsync(bytes);
+                cleanupStatus = verify is { IsValid: true }
+                    ? $"Authenticated backup ready ({backupSizeKb} KB · SHA-256 verified: {verify.VerifiedFileCount} files)."
+                    : $"Backup downloaded ({backupSizeKb} KB), integrity check warning: {string.Join("; ", verify?.Errors ?? ["unknown"])}.";
+            }
+            catch
+            {
+                cleanupStatus = $"Authenticated backup ready ({backupSizeKb} KB).";
+            }
+        }
+        catch (Exception ex)
+        {
+            cleanupStatus = $"Backup failed: {ex.Message}";
+        }
+        finally
+        {
+            preparingBackup = false;
+        }
+    }
+
+    async Task OnStaleDaysChangedAsync(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var parsed) && parsed is >= 1 and <= 3650)
+        {
+            staleThresholdDays = parsed;
+            cleanupStatus = null;
+            try { staleNotes = await Api.GetStaleNotesAsync(staleThresholdDays, 20); }
+            catch (Exception ex) { cleanupStatus = $"Failed to reload stale notes: {ex.Message}"; }
+            try { hygieneSummary = await Api.GetHygieneSummaryAsync(staleThresholdDays); } catch { /* optional */ }
+        }
+    }
+
+    async Task SupersedeStaleNoteAsync(Guid noteId)
+    {
+        cleanupStatus = null;
+        var ok = await Api.DeleteNoteAsync(noteId);
+        if (!ok)
+        {
+            cleanupStatus = $"Could not supersede note {noteId:D}.";
+            return;
+        }
+        cleanupStatus = $"Superseded stale note {noteId:D}.";
+        notes = await Api.ListNotesAsync(500);
+        try { hygiene = await Api.GetHygieneAsync(20); } catch { /* optional */ }
+        try { staleNotes = await Api.GetStaleNotesAsync(staleThresholdDays, 20); } catch { /* optional */ }
+        BuildHistogram();
+        BuildKindCounts();
     }
 
     void BuildHistogram()

@@ -119,7 +119,7 @@ internal sealed class SimpleReflectionPipeline(
             new(ChatRole.User, promptBody),
         };
 
-        var response = await llm.GetChat().GetResponseAsync(messages, cancellationToken: ct).ConfigureAwait(false);
+        var response = await llm.GetChatFor(MemoryOperations.Reflect).GetResponseAsync(messages, cancellationToken: ct).ConfigureAwait(false);
         var summary = response.Text ?? string.Empty;
 
         var reflection = new Memory.Domain.Reflection
@@ -129,7 +129,7 @@ internal sealed class SimpleReflectionPipeline(
             Scope = request.Scope,
             Summary = summary,
             GeneratedAt = now,
-            GeneratorModel = llmOptions.Value.ChatModel,
+            GeneratorModel = response.ModelId ?? llmOptions.Value.ChatModel,
         };
         db.Reflections.Add(reflection);
         await db.SaveChangesAsync(ct).ConfigureAwait(false);

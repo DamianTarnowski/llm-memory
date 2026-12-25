@@ -12,6 +12,11 @@
     <PackageReference Include="OpenAI" />
     <PackageReference Include="Anthropic.SDK" />
     <PackageReference Include="AWSSDK.BedrockRuntime" />
+    <PackageReference Include="Ziarno" />
+    <PackageReference Include="Ziarno.OpenAI" />
+    <PackageReference Include="Ziarno.Google" />
+    <PackageReference Include="Ziarno.Anthropic" />
+    <PackageReference Include="Ziarno.Ollama" />
   </ItemGroup>
 
 </Project>

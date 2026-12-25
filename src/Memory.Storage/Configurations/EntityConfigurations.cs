@@ -3,6 +3,7 @@ using Memory.Domain;
 using Memory.Storage.Internal;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Memory.Storage.Configurations;
@@ -90,7 +91,7 @@ internal sealed class EpisodeConfiguration : IEntityTypeConfiguration<Episode>
         b.Property(e => e.Metadata)
             .HasColumnName("metadata")
             .HasColumnType("jsonb")
-            .HasConversion(JsonbDictionaryConverter.Instance);
+            .HasConversion(JsonbDictionaryConverter.Instance, JsonbDictionaryConverter.Comparer);
         b.HasIndex(e => e.Project);
         b.HasIndex(e => e.IngestedAt).IsDescending();
 
@@ -111,12 +112,14 @@ internal sealed class NoteConfiguration : IEntityTypeConfiguration<Note>
         b.Property(n => n.SourceEpisode).HasColumnName("source_episode_id");
         b.Property(n => n.Content).HasColumnName("content").IsRequired();
         b.Property(n => n.ContextDescription).HasColumnName("context_description").IsRequired();
-        b.Property(n => n.Keywords).HasColumnName("keywords").HasColumnType("text[]");
-        b.Property(n => n.Tags).HasColumnName("tags").HasColumnType("text[]");
+        b.PrimitiveCollection(n => n.Keywords).HasColumnName("keywords").HasColumnType("text[]");
+        b.PrimitiveCollection(n => n.Tags).HasColumnName("tags").HasColumnType("text[]");
         b.Property(n => n.Kind).HasColumnName("kind").HasConversion<short>();
+        b.Property(n => n.MemoryType).HasColumnName("memory_type").HasConversion<short>();
         b.Property(n => n.CreatedAt).HasColumnName("created_at");
         b.Property(n => n.SupersededAt).HasColumnName("superseded_at");
         b.HasIndex(n => n.Project);
+        b.HasIndex(n => new { n.Project, n.MemoryType });
         b.HasIndex(n => n.SourceEpisode);
 
         b.HasOne<Project>().WithMany()
@@ -144,7 +147,7 @@ internal sealed class ImageEmbeddingConfiguration : IEntityTypeConfiguration<Ima
         b.Property(e => e.Embedding)
             .HasColumnName("embedding")
             .HasColumnType($"vector({VertexMultimodalDimensions})")
-            .HasConversion(new FloatArrayVectorConverter());
+            .HasConversion(new FloatArrayVectorConverter(), FloatArrayVectorConverter.Comparer);
         b.Property(e => e.CreatedAt).HasColumnName("created_at");
         b.HasIndex(e => e.NoteId);
         b.HasIndex(e => e.Project);
@@ -173,7 +176,7 @@ internal sealed class NoteEmbeddingConfiguration : IEntityTypeConfiguration<Note
         b.Property(e => e.Embedding)
             .HasColumnName("embedding")
             .HasColumnType($"vector({DefaultDimensions})")
-            .HasConversion(new FloatArrayVectorConverter());
+            .HasConversion(new FloatArrayVectorConverter(), FloatArrayVectorConverter.Comparer);
         b.Property(e => e.CreatedAt).HasColumnName("created_at");
         b.HasIndex(e => e.Project);
 
@@ -309,6 +312,17 @@ internal sealed class ApiKeyConfiguration : IEntityTypeConfiguration<ApiKey>
 internal static class JsonbDictionaryConverter
 {
     private static readonly JsonSerializerOptions _opts = new(JsonSerializerDefaults.Web);
+
+    // JSON object order is not significant. Snapshot mutable values so EF can see in-place edits.
+    public static readonly ValueComparer<Dictionary<string, string>> Comparer = new(
+        (left, right) => Equal(left, right),
+        value => value.Aggregate(0, (hash, pair) => hash ^ HashCode.Combine(pair.Key, pair.Value)),
+        value => new Dictionary<string, string>(value, value.Comparer));
+
+    private static bool Equal(Dictionary<string, string>? left, Dictionary<string, string>? right) =>
+        ReferenceEquals(left, right) ||
+        left is not null && right is not null && left.Count == right.Count &&
+        left.OrderBy(p => p.Key, StringComparer.Ordinal).SequenceEqual(right.OrderBy(p => p.Key, StringComparer.Ordinal));
 
     public static readonly ValueConverter<Dictionary<string, string>, string> Instance =
         new(

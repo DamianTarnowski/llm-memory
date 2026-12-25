@@ -15,9 +15,10 @@ internal sealed class TenantHeaderMiddleware(RequestDelegate next)
         var user = context.Request.Headers[UserHeader].FirstOrDefault();
         var project = context.Request.Headers[ProjectHeader].FirstOrDefault();
 
-        if (Guid.TryParse(org, out var orgId)
+        if (tenant.Current is null && Guid.TryParse(org, out var orgId)
             && Guid.TryParse(user, out var userId)
-            && Guid.TryParse(project, out var projectId))
+            && Guid.TryParse(project, out var projectId)
+            && orgId != Guid.Empty && userId != Guid.Empty && projectId != Guid.Empty)
         {
             using var _ = tenant.BeginScope(new TenantScope(
                 new OrganizationId(orgId),

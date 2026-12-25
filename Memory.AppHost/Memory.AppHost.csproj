@@ -1,7 +1,11 @@
-<Project Sdk="Aspire.AppHost.Sdk/13.2.4">
+<Project Sdk="Aspire.AppHost.Sdk/13.6.5">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <!-- This host only links external PostgreSQL and the API. Resolve its dashboard
+         and orchestrator via NuGet so a contributor need not install the Aspire CLI. -->
+    <AspireUseCliBundle>false</AspireUseCliBundle>
+    <NoWarn>$(NoWarn);ASPIRE010</NoWarn>
     <UserSecretsId>eef602c9-d15d-4f62-a4ad-99486a3de91e</UserSecretsId>
   </PropertyGroup>
 

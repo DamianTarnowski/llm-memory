@@ -14,6 +14,11 @@ public class LiveLlmFactAttribute : FactAttribute
             return;
         }
 
+        if (Environment.GetEnvironmentVariable("MEMORY_TEST_PG") != "1")
+        {
+            Skip = "The Azure pipeline tests also need an isolated PostgreSQL test cluster (MEMORY_TEST_PG=1).";
+            return;
+        }
         if (!LiveLlmCreds.TryLoad(out _))
         {
             Skip = "No live LLM credentials found (set MEMORY_TEST_LLM_ENDPOINT/KEY env vars or fill in src/Memory.Mcp.Stdio/appsettings.Local.json).";

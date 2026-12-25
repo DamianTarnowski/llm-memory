@@ -1,11 +1,13 @@
 @page "/"
 @inject ApiClient Api
 @inject TenantSettings Tenant
+@inject AuthService Auth
+@inject NavigationManager Nav
 
 <PageTitle>Memory — Home</PageTitle>
 
 <h1>LLM Memory</h1>
-<p class="text-muted">Project <code>@Tenant.ProjectId</code> on org <code>@Tenant.OrganizationId</code></p>
+<p class="text-muted">Connected to <code>@Tenant.ApiBaseUrl</code></p>
 
 @if (loading)
 {
@@ -15,7 +17,7 @@ else if (error is not null)
 {
     <div class="alert alert-danger">
         <strong>API error:</strong> @error
-        <br /><small>Make sure Memory.Api is running at @Tenant.ApiBaseUrl with this tenant in pg_hba / RLS.</small>
+        <br /><small>Check the API address and <a href="login">sign in</a> with a project key.</small>
     </div>
 }
 else
@@ -49,6 +51,12 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        if (!Auth.IsAuthenticated && Tenant.ProjectId == Guid.Empty)
+        {
+            Nav.NavigateTo("demo", replace: true);
+            return;
+        }
+
         try
         {
             var episodes = await Api.ListEpisodesAsync(500);

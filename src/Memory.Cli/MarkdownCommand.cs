@@ -217,7 +217,7 @@ internal static class MarkdownCommand
 
     private static (string apiUrl, string? apiKey, Dictionary<string, string> opts) ParseFlags(string[] args)
     {
-        var url = Environment.GetEnvironmentVariable("MEMORY_API_URL") ?? "http://localhost:5566";
+        var url = Environment.GetEnvironmentVariable("MEMORY_API_URL") ?? "http://localhost:5221";
         var key = Environment.GetEnvironmentVariable("MEMORY_API_KEY");
         var opts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < args.Length; i++)
@@ -244,7 +244,7 @@ internal static class MarkdownCommand
                        embeddings, A-MEM linking, bi-temporal supersession, etc).
 
             Flags (both):
-              --api-url <url>      Memory.Api base (default http://localhost:5566 or MEMORY_API_URL)
+              --api-url <url>      Memory.Api base (default http://localhost:5221 or MEMORY_API_URL)
               --api-key <bearer>   bearer token (or MEMORY_API_KEY)
 
             export flags:

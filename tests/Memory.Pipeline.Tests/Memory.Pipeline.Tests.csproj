@@ -23,4 +23,10 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../Memory.Llm.Tests/LiveRoute.cs" Link="LiveRoute.cs" />
+    <Compile Include="../Memory.Storage.Tests/LivePgFixture.cs" Link="LivePgFixture.cs" />
+    <Content Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
