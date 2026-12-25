@@ -1,6 +1,6 @@
 # LLM Memory
 
-**Give an assistant a memory it can cite and correct.** Store decisions across sessions, retrieve the exact lines that matter, and check whether a quote still belongs to an active note. Share one project between MCP clients, an HTTP API and a browser.
+**Give an assistant a memory it can cite and correct.** Store decisions across sessions, retrieve the exact lines that matter, and check whether a quote still belongs to an active note. Share one project across MCP clients, the HTTP API, a browser and [WPFLLM for Windows](docs/GETTING-STARTED.md#read-the-same-note-on-windows).
 
 [![.NET 11](https://img.shields.io/badge/.NET-11-512BD4)](global.json)
 [![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-12343b)](docs/MCP-INTEGRATION.md)
@@ -61,6 +61,7 @@ The equivalent HTTP request is `POST /api/recall` with the `arguments` object as
 | [Ziarno](docs/ZIARNO.md) | Route extraction, reranking, reflection and other operations to named tasks. Keep embeddings on an independent route. Uses the public [Ziarno .NET packages](https://github.com/DamianTarnowski/ziarno-net). |
 | [Kombajn](docs/KOMBAJN.md) | An optional QA profile exercises a published API and records model usage metadata. The public build and test suite run independently of the private SDK. |
 | [Skill library](docs/SKILLS.md) | Store procedures as versioned skills. Keep generated proposals private or publish eligible changes automatically. Review the audit trail and undo the latest publication. |
+| [Windows desktop](docs/GETTING-STARTED.md#read-the-same-note-on-windows) | Search active project notes in WPFLLM, inspect the original and recheck a citation before adding it to a chat draft. Text recall needs no model. |
 | [Operations](docs/OPERATIONS.md) | Inspect stale notes, export active notes as Markdown or JSON and verify checksums on project archives. |
 
 ## Measure what reaches the reader

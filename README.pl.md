@@ -2,7 +2,7 @@
 
 **Pamięć asystenta, którą można sprawdzić i poprawić.** Kilku klientów MCP może korzystać ze wspólnych notatek projektu. Zapisujesz decyzję, odnajdujesz jej dokładne brzmienie i sprawdzasz, czy cytat nadal pochodzi z aktualnej notatki.
 
-[English](README.md) · [Uruchomienie serwera](docs/GETTING-STARTED.md) · [Integracja MCP](docs/MCP-INTEGRATION.md) · [Metoda i wyniki](docs/EVIDENCE.md)
+[English](README.md) · [Uruchomienie serwera](docs/GETTING-STARTED.md) · [Integracja MCP](docs/MCP-INTEGRATION.md) · [Windows](#wyszukiwanie-w-windows) · [Metoda i wyniki](docs/EVIDENCE.md)
 
 ![Przykład zmiany miejsca odpłynięcia nocnego promu](docs/images/harbor-demo.png)
 
@@ -31,5 +31,11 @@ Po [konfiguracji PostgreSQL](docs/GETTING-STARTED.md) możesz zaimportować nota
 - [Ziarno](docs/ZIARNO.md) pozwala rozdzielić zadania modeli, na przykład ekstrakcję, porządkowanie wyników i podsumowania.
 - [Kombajn](docs/KOMBAJN.md) sprawdza dodatkowo opublikowaną aplikację w odizolowanym środowisku testowym. Do budowy z publicznego repozytorium wystarcza NuGet.
 - [Procedury](docs/SKILLS.md) mają historię wersji. Tryby `Suggest` i `AutoExecute` wybierasz dla swojego konta w danym projekcie. Ostatnią publikację można cofnąć.
+
+## Wyszukiwanie w Windows
+
+W [WPFLLM 2.0](https://github.com/DamianTarnowski/WPFLLM/blob/main/README.pl.md) otwórz **Źródła**, wybierz **LLM Memory** i przejdź do **Ustawień połączenia**. Podaj adres API i zwykły klucz projektu. Jeśli korzystasz z [przykładu serwera](docs/GETTING-STARTED.md#5-recall-your-first-note), wyszukaj `night ferry`. W aktualnej notatce pasażerowie mają wejść na prom przy przystani 12.
+
+Podgląd sprawdza cytat na serwerze i pokazuje go w kontekście. **Wstaw do czatu** ponawia sprawdzenie i dodaje tekst do szkicu. Samo odczytanie notatki i przygotowanie szkicu nie wywołuje modelu.
 
 [Jak wnieść zmiany](CONTRIBUTING.md) · [Prywatność](docs/PRIVACY.md) · [Licencja MIT](LICENSE)

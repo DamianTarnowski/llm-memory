@@ -85,6 +85,17 @@ Use `noteId`, `start` and `text` from the result to [check the quote](EVIDENCE.m
 
 For the browser, set `Cors__AllowedOrigins__0=http://localhost:5097` on the API process before starting it. Then run `dotnet run --project src/Memory.Web -c Release --no-build --launch-profile http`, open [Sign in](http://localhost:5097/login), and select **Evidence**. The web client defaults to `http://localhost:5221/`. To point it elsewhere, supply `Tenant:ApiBaseUrl` in the web app's public configuration. Never put credentials under `wwwroot`.
 
+## Read the same note on Windows
+
+The [WPFLLM desktop client](https://github.com/DamianTarnowski/WPFLLM/releases/tag/v2.0.0) is an optional reader for this API. It can inspect the note from step 5 without an embedding model, a chat provider or a local copy of the server database.
+
+1. Extract the Windows x64 ZIP and run `WPFLLM.exe`. Select **Sources**, **LLM Memory**, then **Connection settings**.
+2. Enable the connection. Enter the API root (`http://localhost:5221` for the same machine) and a regular project key. For a remote server use HTTPS. Save the settings.
+3. Go back to **Sources** and search for `night ferry`. Select the note about Pier 12. The client calls `POST /api/recall`, checks its quote with `POST /api/recall/verify`, then reads the active note at `GET /api/notes/{id}`.
+4. Choose **Use in chat**. A fresh verification and note read precede the handoff. The draft includes the note ID and range. Sending the message is a separate action.
+
+The connector only performs reads. Changing the project key invalidates the previous selection. A withdrawn note fails verification. See the [illustrated client guide](https://github.com/DamianTarnowski/WPFLLM/blob/main/docs/MEMORY.md) and [two-project integration test](https://github.com/DamianTarnowski/WPFLLM/blob/main/WPFLLM.Tests/Integration/MemoryServerTests.cs).
+
 ## Upgrading from 1.0
 
 1. Take a database backup including roles, schemas, extensions and the graph. Test the restore on a separate database. A note export alone cannot restore the database.
