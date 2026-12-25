@@ -46,6 +46,8 @@ Playwright starts the web project on a loopback port. It changes the date and by
 
 The [export test](tests/browser/export.spec.mjs) records the exact output from the two fictional notes at all 49 slider positions. It creates `tests/browser/artifacts/llm-memory-demo.html`, reopens it offline and compares every JSON payload and highlighted source range. Only the two built-in demo notes enter this file.
 
+The test renders both LF and CRLF checkouts of the embedded CSS and JavaScript. Only these two assets use the published file's CRLF convention. Source excerpts and JSON keep their original bytes. To compare the entire export with a previously downloaded copy, set `MEMORY_DEMO_REFERENCE` to its absolute path outside the test output directory before running `npm test`. The [2.0.0 release](https://github.com/DamianTarnowski/llm-memory/releases/tag/v2.0.0) includes a checksum for the reference file.
+
 For a connected browser check, publish the web app, then run the same disposable database round trip with the static output. Run these commands from the repository root after installing the browser dependencies.
 
 ```sh

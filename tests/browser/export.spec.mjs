@@ -3,6 +3,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+// v2.0.0 shipped with CRLF in the two embedded assets and LF in the HTML shell.
+// Normalize only the assets. The captured source text and evidence must stay verbatim.
+const embeddedText = text => text.replace(/\r\n?|\n/g, '\r\n');
+
 // A tiny, standalone replay of the actual C# results. Only the two fictional
 // notices on /demo are captured. No API connection or client storage is used.
 test('export and verify all 98 states of the standalone harbor example', async ({ page, browser }) => {
@@ -47,7 +51,7 @@ test('export and verify all 98 states of the standalone harbor example', async (
   const css = await readFile(join(dir, '../../src/Memory.Web/Pages/Demo.razor.css'), 'utf8');
   const js = await readFile(join(dir, 'replay.js'), 'utf8');
   const data = JSON.stringify(revisions).replaceAll('<', '\\u003c');
-  const html = `<!doctype html>
+  const render = (styles, script) => `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -60,7 +64,7 @@ test('export and verify all 98 states of the standalone harbor example', async (
     button, input { font: inherit }
     button, summary { cursor: pointer }
     svg { vertical-align: middle }
-    ${css}
+    ${embeddedText(styles)}
   </style>
 </head>
 <body>
@@ -69,13 +73,23 @@ test('export and verify all 98 states of the standalone harbor example', async (
   <template id="original">${templates[0]}</template>
   <template id="correction">${templates[1]}</template>
   <script type="application/json" id="revisions">${data}</script>
-  <script>${js}</script>
+  <script>${embeddedText(script)}</script>
 </body>
 </html>
 `;
+  const html = render(css, js);
+  const lf = text => text.replace(/\r\n?/g, '\n');
+  const crlf = text => lf(text).replaceAll('\n', '\r\n');
+  expect(render(lf(css), lf(js))).toBe(html);
+  expect(render(crlf(css), crlf(js))).toBe(html);
   const target = resolve('artifacts/llm-memory-demo.html');
+  const referencePath = process.env.MEMORY_DEMO_REFERENCE;
+  const reference = referencePath ? await readFile(resolve(referencePath)) : null;
   await mkdir('artifacts', { recursive: true });
   await writeFile(target, html);
+  if (reference) {
+    expect((await readFile(target)).equals(reference), 'export matches the supplied release file byte for byte').toBe(true);
+  }
 
   const local = await browser.newContext({ offline: true, viewport: { width: 1280, height: 840 } });
   try {
