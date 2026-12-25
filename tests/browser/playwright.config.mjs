@@ -13,6 +13,6 @@ export default defineConfig({
   use: { baseURL: url },
   projects: [
     { name: 'desktop', use: { viewport: { width: 1280, height: 840 } } },
-    { name: 'phone', testMatch: '**/demo.spec.mjs', use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } }
+    { name: 'phone', testMatch: ['**/demo.spec.mjs', '**/ranking.spec.mjs'], use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } }
   ]
 });

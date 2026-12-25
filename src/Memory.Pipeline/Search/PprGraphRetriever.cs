@@ -2,10 +2,10 @@ using Memory.Domain;
 using Memory.Llm;
 using Memory.Storage;
 using Memory.Tenancy;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace Memory.Pipeline.Search;
 
@@ -17,11 +17,10 @@ namespace Memory.Pipeline.Search;
 ///    matched entities — this spreads relevance through 1+ hop neighborhoods.
 /// 4. Score every note by sum of PPR mass on the entities it mentions.
 /// 5. Return the top notes, sorted by that score.
-/// The output joins the hybrid pipeline as a third RRF stream (alongside vector + BM25).
+/// The output joins the hybrid pipeline as one of four possible RRF streams.
 /// </summary>
 internal sealed class PprGraphRetriever(
     ITenantContext tenant,
-    MemoryDbContext db,
     IGraphContext graph,
     ILlmGateway llm,
     IOptions<GraphRetrievalOptions> options,
@@ -40,17 +39,18 @@ internal sealed class PprGraphRetriever(
         Return ONLY a JSON object: { "hints": ["name1", "name2"] }. Do not echo the schema.
         """;
 
-    public async Task<IReadOnlyList<GraphRetrievalHit>> RetrieveAsync(string query, int maxResults, CancellationToken ct = default)
+    public async Task<IReadOnlyList<GraphRetrievalHit>> RetrieveAsync(
+        NpgsqlConnection connection, SearchRequest request, IReadOnlyList<string> hints,
+        int maxResults, CancellationToken ct)
     {
         var scope = tenant.Require();
         var opts = options.Value;
-        if (!opts.Enabled || string.IsNullOrWhiteSpace(query))
+        var limit = Math.Min(maxResults, opts.MaxResults);
+        if (limit < 1 || !opts.Enabled || string.IsNullOrWhiteSpace(request.Query))
         {
             return Array.Empty<GraphRetrievalHit>();
         }
 
-        // 1. LLM extracts entity hints from the query.
-        var hints = await ExtractHintsAsync(query, ct).ConfigureAwait(false);
         if (hints.Count == 0)
         {
             logger.LogDebug("Graph retriever: no entity hints extracted from query.");
@@ -71,60 +71,22 @@ internal sealed class PprGraphRetriever(
         var allEntityIds = allEntities.Select(e => e.Id).ToList();
         var ppr = RunPpr(allEntityIds, edges, seedIds, opts.Iterations, opts.Alpha);
 
-        // 4. Score notes by PPR mass on their mentioned entities.
-        var mentions = await db.NoteEntityMentions
-            .Where(m => m.Project == scope.Project)
-            .Select(m => new { m.NoteId, m.EntityId })
-            .ToListAsync(ct).ConfigureAwait(false);
-
-        var noteScores = new Dictionary<NoteId, double>();
-        var noteEntities = new Dictionary<NoteId, List<EntityId>>();
-        foreach (var m in mentions)
-        {
-            if (!ppr.TryGetValue(m.EntityId, out var mass) || mass <= 0) continue;
-            noteScores[m.NoteId] = (noteScores.TryGetValue(m.NoteId, out var existing) ? existing : 0.0) + mass;
-
-            if (!noteEntities.TryGetValue(m.NoteId, out var list))
-            {
-                list = new List<EntityId>();
-                noteEntities[m.NoteId] = list;
-            }
-            list.Add(m.EntityId);
-        }
-
-        if (noteScores.Count == 0) return Array.Empty<GraphRetrievalHit>();
-
-        // 5. Pull content for the top-scoring notes (only active ones).
-        var topIds = noteScores
-            .OrderByDescending(kv => kv.Value)
-            .Take(Math.Min(maxResults, opts.MaxResults))
-            .Select(kv => kv.Key)
-            .ToList();
-
-        // EF Core can't translate List<NoteId>.Contains for the typed-ID value converter,
-        // so query via raw Guid array passed to PG `id = ANY(@ids)`.
-        var topGuidArray = topIds.Select(i => i.Value).ToArray();
-        var raw = await db.Notes
-            .FromSql($"SELECT * FROM memory.notes WHERE superseded_at IS NULL AND id = ANY({topGuidArray})")
-            .Select(n => new { n.Id, n.Content })
-            .ToListAsync(ct).ConfigureAwait(false);
-        var contentLookup = raw.ToDictionary(n => n.Id, n => n.Content);
-
-        var hits = topIds
-            .Where(id => contentLookup.ContainsKey(id))
-            .Select(id => new GraphRetrievalHit(
-                id,
-                contentLookup[id],
-                noteScores[id],
-                noteEntities.TryGetValue(id, out var ents) ? ents.Distinct().ToArray() : Array.Empty<EntityId>()))
-            .ToList();
+        // 4–5. Filter and score together so a match outside the requested
+        // window can't displace an eligible note from the candidate list.
+        var hits = await GraphNoteFilter.FindAsync(
+            connection, scope.Project, request, ppr, limit, ct).ConfigureAwait(false);
 
         logger.LogDebug("Graph retriever produced {Count} hits from {SeedCount} seeds.", hits.Count, seedIds.Count);
         return hits;
     }
 
-    private async Task<List<string>> ExtractHintsAsync(string query, CancellationToken ct)
+    public async Task<IReadOnlyList<string>> ExtractHintsAsync(string query, CancellationToken ct)
     {
+        // Called before the retrieval connection is acquired.
+        _ = tenant.Require();
+        if (!options.Value.Enabled || options.Value.MaxResults < 1 || string.IsNullOrWhiteSpace(query))
+            return [];
+
         var messages = new List<ChatMessage>
         {
             new(ChatRole.System, SystemPrompt),
@@ -147,14 +109,14 @@ internal sealed class PprGraphRetriever(
                 .Distinct()
                 .ToList() ?? new List<string>();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogDebug(ex, "Query-entity extraction failed; graph retrieval will return no hits.");
             return new List<string>();
         }
     }
 
-    private static List<EntityId> ResolveSeeds(List<string> hints, IReadOnlyList<Entity> entities, int maxSeeds)
+    private static List<EntityId> ResolveSeeds(IReadOnlyList<string> hints, IReadOnlyList<Entity> entities, int maxSeeds)
     {
         var seeds = new List<EntityId>();
         var seen = new HashSet<EntityId>();

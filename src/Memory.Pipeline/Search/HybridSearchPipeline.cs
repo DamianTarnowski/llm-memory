@@ -1,4 +1,3 @@
-using System.Data;
 using System.Text;
 using Memory.Domain;
 using Memory.Llm;
@@ -8,7 +7,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using Npgsql;
-using NpgsqlTypes;
 
 namespace Memory.Pipeline.Search;
 
@@ -26,11 +24,11 @@ internal sealed class HybridSearchPipeline(
     TimeProvider time) : ISearchPipeline
 {
     private const int CandidateMultiplier = 4;     // pull 4× max from each retriever before fusion
-    private const int RrfK = 60;                    // standard RRF constant
+    private const int RrfK = SearchFusion.DefaultK;
 
     public async Task<SearchResult> SearchAsync(SearchRequest request, CancellationToken ct = default)
     {
-        _ = tenant.Require();
+        var project = tenant.Require().Project;
 
         if (string.IsNullOrWhiteSpace(request.Query))
         {
@@ -48,7 +46,18 @@ internal sealed class HybridSearchPipeline(
                 Route: route.ToTrace(request.Query, Array.Empty<string>()));
         }
 
-        var effectiveMaxResults = Math.Clamp(Math.Min(request.MaxResults, route.MaxResults), 1, 100);
+        var routeLimit = route.MaxResults > 0 ? route.MaxResults : request.MaxResults;
+        var effectiveMaxResults = Math.Clamp(Math.Min(request.MaxResults, routeLimit), 1, 100);
+        var useVectors = route.UseVectorSearch && route.VectorWeight > 0;
+        route = route with
+        {
+            MaxResults = effectiveMaxResults,
+            UseVectorSearch = useVectors,
+            UseBm25Search = route.UseBm25Search && route.Bm25Weight > 0,
+            UseGraph = route.UseGraph && route.GraphWeight > 0,
+            UseImageSearch = route.UseImageSearch && route.ImageWeight > 0,
+            UseQueryExpansion = useVectors && route.UseQueryExpansion
+        };
         var effectiveRequest = request with
         {
             Query = route.StandaloneQuery,
@@ -62,114 +71,59 @@ internal sealed class HybridSearchPipeline(
         var variants = await BuildQueryVariantsAsync(effectiveRequest.Query, route, ct).ConfigureAwait(false);
         var routeTrace = route.ToTrace(request.Query, variants);
 
-        if (db.Database.GetDbConnection().State != ConnectionState.Open)
+        // Do the provider work outside our database reads. The image probe
+        // borrows a connection only long enough to check for matching rows.
+        var vectors = new List<Pgvector.Vector>(variants.Count);
+        if (useVectors)
         {
-            await db.Database.OpenConnectionAsync(ct).ConfigureAwait(false);
-        }
-        var conn = (NpgsqlConnection)db.Database.GetDbConnection();
-
-        // Sequential retrieval — all three retrievers share the same DbContext / NpgsqlConnection
-        // so they cannot run in parallel ("a command is already in progress"). Per-variant
-        // vector hits are RRF-fused into a single vector stream before joining BM25 and graph.
-        var vectorHits = new List<RankedHit>();
-        if (route.UseVectorSearch && route.VectorWeight > 0)
-        {
-            // Single batched embedding call across all variants.
             var embeddings = await llm.GetEmbeddings()
                 .GenerateAsync(variants.ToList(), cancellationToken: ct)
                 .ConfigureAwait(false);
+            for (int i = 0; i < variants.Count; i++)
+                vectors.Add(new Pgvector.Vector(embeddings[i].Vector.ToArray()));
+        }
+        var hints = route.UseGraph
+            ? await graphRetriever.ExtractHintsAsync(effectiveRequest.Query, ct).ConfigureAwait(false)
+            : Array.Empty<string>();
+        var imageVector = route.UseImageSearch
+            ? await EmbedImageQueryAsync(project, effectiveRequest, ct).ConfigureAwait(false)
+            : null;
 
-            var vectorPerVariant = new List<List<RankedHit>>(variants.Count);
-            for (var i = 0; i < variants.Count; i++)
+        var candidates = await db.WithSearchConnectionAsync(async conn =>
+        {
+            // Database commands run sequentially on the tenant's EF connection.
+            var vectorPerVariant = new List<List<RankedHit>>(vectors.Count);
+            foreach (var vector in vectors)
             {
-                var queryVector = new Pgvector.Vector(embeddings[i].Vector.ToArray());
-                var hits = await VectorSearchAsync(conn, queryVector, effectiveRequest, candidateLimit, ct).ConfigureAwait(false);
+                var hits = await VectorSearchAsync(conn, project, vector, effectiveRequest, candidateLimit, ct)
+                    .ConfigureAwait(false);
                 vectorPerVariant.Add(hits);
             }
-            vectorHits = RrfFuser.MergeVectorStreams(vectorPerVariant, RrfK);
-        }
+            var vectorHits = RrfFuser.MergeVectorStreams(vectorPerVariant, RrfK);
+            var fullTextHits = route.UseBm25Search
+                ? await FullTextSearchAsync(conn, project, effectiveRequest, candidateLimit, ct).ConfigureAwait(false)
+                : [];
+            var graph = hints.Count > 0
+                ? await graphRetriever.RetrieveAsync(conn, effectiveRequest, hints, candidateLimit, ct).ConfigureAwait(false)
+                : Array.Empty<GraphRetrievalHit>();
+            var graphHits = graph
+                .Select((h, i) => new RankedHit(h.NoteId, h.Content, i + 1, 1.0 - h.Score,
+                    h.RelatedEntities, FromVector: false, FromBm25: false))
+                .ToList();
+            var images = await ImageVectorSearchAsync(conn, project, imageVector, effectiveRequest, candidateLimit, ct)
+                .ConfigureAwait(false);
 
-        var bm25Hits = route.UseBm25Search && route.Bm25Weight > 0
-            ? await Bm25SearchAsync(conn, effectiveRequest, candidateLimit, ct).ConfigureAwait(false)
-            : new List<RankedHit>();
-
-        var graphRaw = route.UseGraph && route.GraphWeight > 0
-            ? await graphRetriever.RetrieveAsync(effectiveRequest.Query, candidateLimit, ct).ConfigureAwait(false)
-            : Array.Empty<GraphRetrievalHit>();
-        graphRaw = await ApplyNoteFiltersToGraphHitsAsync(graphRaw, effectiveRequest, ct).ConfigureAwait(false);
-
-        var graphHits = graphRaw
-            .Select((h, i) => new RankedHit(h.NoteId, h.Content, i + 1, 1.0 - h.Score, h.RelatedEntities, FromVector: false, FromBm25: false))
-            .ToList();
-
-        // Optional cross-modal image-vector retrieval — only fires when the embedder
-        // (Vertex multimodalembedding) is configured AND there are image_embeddings
-        // rows for this project. The text query is embedded in the same multimodal
-        // space, then we cosine-search image_embeddings.
-        var imageHits = route.UseImageSearch && route.ImageWeight > 0
-            ? await ImageVectorSearchAsync(conn, effectiveRequest, candidateLimit, ct).ConfigureAwait(false)
-            : new List<RankedHit>();
-
-        var fused = RrfFuser.Fuse(
-            vectorHits,
-            bm25Hits,
-            graphHits,
-            imageHits,
-            RrfK,
-            new RetrievalWeights(route.VectorWeight, route.Bm25Weight, route.GraphWeight, route.ImageWeight));
-
-        // Optional time-decay: re-weight by note age before reranking.
-        var decayed = await ApplyTimeDecayAsync(fused, ct).ConfigureAwait(false);
+            var weights = new RetrievalWeights(route.VectorWeight, route.Bm25Weight, route.GraphWeight, route.ImageWeight);
+            var fused = RrfFuser.Fuse(vectorHits, fullTextHits, graphHits, images, RrfK, weights);
+            var decayed = await ApplyTimeDecayAsync(fused, ct).ConfigureAwait(false);
+            return (Total: fused.Count, Ranked: decayed);
+        }, ct).ConfigureAwait(false);
 
         var reranked = route.UseReranker
-            ? await reranker.RerankAsync(effectiveRequest.Query, decayed, ct).ConfigureAwait(false)
-            : decayed;
-        var top = reranked.Take(effectiveRequest.MaxResults).ToList();
-
-        // Optional abstention check — if the reranker (or fusion when no rerank ran)
-        // can't surface a confident hit, signal it explicitly instead of feeding the
-        // caller weak retrieves it might mis-interpret as authoritative.
-        var abstainOpts = abstentionOptions.Value;
-        if (abstainOpts.Enabled)
-        {
-            string? abstainReason = null;
-            if (top.Count == 0)
-            {
-                abstainReason = fused.Count == 0
-                    ? "No candidates matched the query across vector / BM25 / graph."
-                    : "All candidates scored below the reranker threshold.";
-            }
-            else if (top[0].Provenance?.RerankerScore is { } topRer && topRer < abstainOpts.MinTopScore)
-            {
-                abstainReason = $"Top reranker score {topRer:F2} below confidence threshold {abstainOpts.MinTopScore:F2}.";
-            }
-
-            if (abstainReason is not null)
-            {
-                return new SearchResult(Array.Empty<SearchHit>(), fused.Count, Abstain: true, AbstainReason: abstainReason, Route: routeTrace);
-            }
-        }
-
-        // Optional token-budget pack — keep top-by-score until adding the next hit would
-        // exceed MaxTokens. Conservative estimator (chars / 3.8) so we round up tokens
-        // and leave a margin under the model's actual window.
-        if (request.MaxTokens is { } budget && budget > 0 && top.Count > 0)
-        {
-            var packed = new List<SearchHit>(top.Count);
-            var used = 0;
-            foreach (var h in top)
-            {
-                var cost = EstimateTokens(h.Content) + 32;  // 32 = JSON overhead per hit
-                if (cost > budget - used) continue;
-                packed.Add(h);
-                used += cost;
-            }
-            if (packed.Count == 0)
-                return new SearchResult([], fused.Count, true, "No complete note fits the estimated token budget.", routeTrace);
-            top = packed;
-        }
-
-        return new SearchResult(top, fused.Count, Route: routeTrace);
+            ? await reranker.RerankAsync(effectiveRequest.Query, candidates.Ranked, ct).ConfigureAwait(false)
+            : candidates.Ranked;
+        return SearchWindow.Select(reranked, candidates.Total, effectiveRequest, abstentionOptions.Value)
+            with { Route = routeTrace };
     }
 
     private async Task<IReadOnlyList<string>> BuildQueryVariantsAsync(
@@ -177,6 +131,7 @@ internal sealed class HybridSearchPipeline(
         QueryRoute route,
         CancellationToken ct)
     {
+        if (!route.UseVectorSearch) return [query];
         var variants = new List<string> { query };
 
         if (route.Variants is { Count: > 0 })
@@ -197,9 +152,6 @@ internal sealed class HybridSearchPipeline(
             .Take(8)
             .ToArray();
     }
-
-    private static int EstimateTokens(string text) =>
-        string.IsNullOrEmpty(text) ? 0 : Math.Max(1, (int)Math.Ceiling(text.Length / 3.8));
 
     private async Task<IReadOnlyList<SearchHit>> ApplyTimeDecayAsync(IReadOnlyList<SearchHit> hits, CancellationToken ct)
     {
@@ -228,53 +180,9 @@ internal sealed class HybridSearchPipeline(
             .ToList();
     }
 
-    private async Task<IReadOnlyList<GraphRetrievalHit>> ApplyNoteFiltersToGraphHitsAsync(
-        IReadOnlyList<GraphRetrievalHit> hits,
-        SearchRequest request,
-        CancellationToken ct)
-    {
-        if (hits.Count == 0 || !HasNoteFilters(request)) return hits;
-
-        var ids = hits.Select(h => h.NoteId.Value).ToArray();
-        var query = db.Notes
-            .FromSql($"SELECT * FROM memory.notes WHERE id = ANY({ids})")
-            .Where(n => n.SupersededAt == null);
-
-        if (request.Tags is { Count: > 0 })
-        {
-            query = query.Where(n => n.Tags.Any(t => request.Tags.Contains(t)));
-        }
-        if (request.Since.HasValue)
-        {
-            query = query.Where(n => n.CreatedAt >= request.Since.Value);
-        }
-        if (request.Until.HasValue)
-        {
-            query = query.Where(n => n.CreatedAt <= request.Until.Value);
-        }
-        if (request.Kinds is { Count: > 0 })
-        {
-            query = query.Where(n => request.Kinds.Contains(n.Kind));
-        }
-        if (request.MemoryTypes is { Count: > 0 })
-        {
-            query = query.Where(n => request.MemoryTypes.Contains(n.MemoryType));
-        }
-
-        var allowed = await query.Select(n => n.Id).ToListAsync(ct).ConfigureAwait(false);
-        var allowedSet = allowed.ToHashSet();
-        return hits.Where(h => allowedSet.Contains(h.NoteId)).ToArray();
-    }
-
-    private static bool HasNoteFilters(SearchRequest request) =>
-        request.Tags is { Count: > 0 }
-        || request.Since.HasValue
-        || request.Until.HasValue
-        || request.Kinds is { Count: > 0 }
-        || request.MemoryTypes is { Count: > 0 };
-
     private static async Task<List<RankedHit>> VectorSearchAsync(
         NpgsqlConnection conn,
+        ProjectId project,
         Pgvector.Vector queryVector,
         SearchRequest request,
         int limit,
@@ -285,19 +193,19 @@ internal sealed class HybridSearchPipeline(
                    n.content,
                    ne.embedding <=> @query AS distance,
                    COALESCE(
-                     (SELECT array_agg(m.entity_id)
+                     (SELECT array_agg(m.entity_id ORDER BY m.entity_id)
                       FROM memory.note_entity_mentions m
-                      WHERE m.note_id = n.id),
+                      WHERE m.note_id = n.id AND m.project_id = n.project_id),
                      ARRAY[]::uuid[]) AS related_entity_ids
             FROM memory.notes n
-            JOIN memory.note_embeddings ne ON ne.note_id = n.id
+            JOIN memory.note_embeddings ne ON ne.note_id = n.id AND ne.project_id = n.project_id
             WHERE n.superseded_at IS NULL
             """);
 
         await using var cmd = new NpgsqlCommand { Connection = conn };
         cmd.Parameters.AddWithValue("query", queryVector);
         cmd.Parameters.AddWithValue("limit", limit);
-        AppendFilters(sql, cmd, request);
+        SearchFilters.AppendFilters(sql, cmd, project, request);
         sql.Append(" ORDER BY distance ASC, n.id LIMIT @limit");
         cmd.CommandText = sql.ToString();
 
@@ -316,65 +224,90 @@ internal sealed class HybridSearchPipeline(
         return hits;
     }
 
-    private async Task<List<RankedHit>> ImageVectorSearchAsync(
+    private const string ImageCandidates = """
+        FROM memory.image_embeddings ie
+        JOIN memory.notes n ON n.id = ie.note_id AND ie.project_id = n.project_id
+        WHERE n.superseded_at IS NULL
+        """;
+
+    internal static async Task<bool> HasImageCandidatesAsync(
+        NpgsqlConnection conn, ProjectId project, SearchRequest request, CancellationToken ct)
+    {
+        // A missing optional table should not abort a caller's transaction.
+        // Querying it and catching the error would leave PostgreSQL in a failed state.
+        await using var probe = new NpgsqlCommand("SELECT to_regclass('memory.image_embeddings') IS NOT NULL", conn);
+        if (await probe.ExecuteScalarAsync(ct).ConfigureAwait(false) is not true) return false;
+
+        await using var cmd = new NpgsqlCommand { Connection = conn };
+        var sql = new StringBuilder("SELECT EXISTS (SELECT 1 ").Append(ImageCandidates);
+        SearchFilters.AppendFilters(sql, cmd, project, request);
+        cmd.CommandText = sql.Append(')').ToString();
+        return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) is true;
+    }
+
+    private async Task<Pgvector.Vector?> EmbedImageQueryAsync(ProjectId project, SearchRequest request, CancellationToken ct)
+    {
+        if (imageEmbedderHolder.Embedder is not { } embedder) return null;
+        var available = await db.WithSearchConnectionAsync(
+            conn => HasImageCandidatesAsync(conn, project, request, ct), ct).ConfigureAwait(false);
+        if (!available) return null;
+
+        try
+        {
+            var vector = await embedder.EmbedTextAsync(request.Query, ct).ConfigureAwait(false);
+            return new Pgvector.Vector(vector);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<List<RankedHit>> ImageVectorSearchAsync(
         NpgsqlConnection conn,
+        ProjectId project,
+        Pgvector.Vector? pgVec,
         SearchRequest request,
         int limit,
         CancellationToken ct)
     {
-        // No embedder configured -> nothing to search.
-        if (imageEmbedderHolder.Embedder is not { } embedder) return new List<RankedHit>();
-
-        // Embed the text query in the same multimodal space as image_embeddings.
-        // This is the key cross-modal step: 1 query embedding -> cosine vs N image
-        // embeddings -> note ids ranked by visual relevance to the query text.
-        float[] queryVec;
-        try { queryVec = await embedder.EmbedTextAsync(request.Query, ct).ConfigureAwait(false); }
-        catch { return new List<RankedHit>(); }
-
-        var pgVec = new Pgvector.Vector(queryVec);
+        if (pgVec is null) return [];
         var sql = new StringBuilder("""
             SELECT n.id,
                    n.content,
                    ie.embedding <=> @qvec AS distance,
                    COALESCE(
-                     (SELECT array_agg(m.entity_id)
+                     (SELECT array_agg(m.entity_id ORDER BY m.entity_id)
                       FROM memory.note_entity_mentions m
-                      WHERE m.note_id = n.id),
+                      WHERE m.note_id = n.id AND m.project_id = n.project_id),
                      ARRAY[]::uuid[]) AS related_entity_ids
-            FROM memory.image_embeddings ie
-            JOIN memory.notes n ON n.id = ie.note_id
-            WHERE n.superseded_at IS NULL
-            """);
+            """).Append(' ').Append(ImageCandidates);
 
         await using var cmd = new NpgsqlCommand { Connection = conn };
         cmd.Parameters.AddWithValue("qvec", pgVec);
         cmd.Parameters.AddWithValue("limit", limit);
-        AppendFilters(sql, cmd, request);
+        SearchFilters.AppendFilters(sql, cmd, project, request);
         sql.Append(" ORDER BY distance ASC, n.id LIMIT @limit");
         cmd.CommandText = sql.ToString();
 
         var hits = new List<RankedHit>();
         var rank = 0;
-        try
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            while (await reader.ReadAsync(ct).ConfigureAwait(false))
-            {
-                rank++;
-                var noteId = new NoteId(reader.GetGuid(0));
-                var content = reader.GetString(1);
-                var distance = reader.GetDouble(2);
-                var related = ((Guid[])reader.GetValue(3)).Select(g => new EntityId(g)).ToArray();
-                hits.Add(new RankedHit(noteId, content, rank, distance, related, FromVector: false, FromBm25: false));
-            }
+            rank++;
+            var noteId = new NoteId(reader.GetGuid(0));
+            var content = reader.GetString(1);
+            var distance = reader.GetDouble(2);
+            var related = ((Guid[])reader.GetValue(3)).Select(g => new EntityId(g)).ToArray();
+            hits.Add(new RankedHit(noteId, content, rank, distance, related, FromVector: false, FromBm25: false));
         }
-        catch { /* table empty or query failed — fall through with no image hits */ }
         return hits;
     }
 
-    private static async Task<List<RankedHit>> Bm25SearchAsync(
+    internal static async Task<List<RankedHit>> FullTextSearchAsync(
         NpgsqlConnection conn,
+        ProjectId project,
         SearchRequest request,
         int limit,
         CancellationToken ct)
@@ -384,9 +317,9 @@ internal sealed class HybridSearchPipeline(
                    n.content,
                    ts_rank(n.content_tsv, plainto_tsquery('simple', @qtext)) AS bm_rank,
                    COALESCE(
-                     (SELECT array_agg(m.entity_id)
+                     (SELECT array_agg(m.entity_id ORDER BY m.entity_id)
                       FROM memory.note_entity_mentions m
-                      WHERE m.note_id = n.id),
+                      WHERE m.note_id = n.id AND m.project_id = n.project_id),
                      ARRAY[]::uuid[]) AS related_entity_ids
             FROM memory.notes n
             WHERE n.superseded_at IS NULL
@@ -396,7 +329,7 @@ internal sealed class HybridSearchPipeline(
         await using var cmd = new NpgsqlCommand { Connection = conn };
         cmd.Parameters.AddWithValue("qtext", request.Query);
         cmd.Parameters.AddWithValue("limit", limit);
-        AppendFilters(sql, cmd, request);
+        SearchFilters.AppendFilters(sql, cmd, project, request);
         sql.Append(" ORDER BY bm_rank DESC, n.id LIMIT @limit");
         cmd.CommandText = sql.ToString();
 
@@ -413,44 +346,6 @@ internal sealed class HybridSearchPipeline(
             hits.Add(new RankedHit(noteId, content, rank, 1.0 - bmRank, related, FromVector: false, FromBm25: true));
         }
         return hits;
-    }
-
-    private static void AppendFilters(StringBuilder sql, NpgsqlCommand cmd, SearchRequest request)
-    {
-        if (request.Tags is { Count: > 0 })
-        {
-            sql.Append(" AND n.tags && @tags");
-            cmd.Parameters.Add(new NpgsqlParameter("tags", NpgsqlDbType.Array | NpgsqlDbType.Text)
-            {
-                Value = request.Tags.ToArray(),
-            });
-        }
-        if (request.Since.HasValue)
-        {
-            sql.Append(" AND n.created_at >= @since");
-            cmd.Parameters.AddWithValue("since", request.Since.Value);
-        }
-        if (request.Until.HasValue)
-        {
-            sql.Append(" AND n.created_at <= @until");
-            cmd.Parameters.AddWithValue("until", request.Until.Value);
-        }
-        if (request.Kinds is { Count: > 0 })
-        {
-            sql.Append(" AND n.kind = ANY(@kinds)");
-            cmd.Parameters.Add(new NpgsqlParameter("kinds", NpgsqlDbType.Array | NpgsqlDbType.Smallint)
-            {
-                Value = request.Kinds.Select(k => (short)k).ToArray(),
-            });
-        }
-        if (request.MemoryTypes is { Count: > 0 })
-        {
-            sql.Append(" AND n.memory_type = ANY(@memory_types)");
-            cmd.Parameters.Add(new NpgsqlParameter("memory_types", NpgsqlDbType.Array | NpgsqlDbType.Smallint)
-            {
-                Value = request.MemoryTypes.Select(t => (short)t).ToArray(),
-            });
-        }
     }
 
     // Fusion math (RRF + per-variant vector merge) lives in RrfFuser.cs so it

@@ -66,4 +66,14 @@ public sealed class QueryRouteTests
         Assert.False(trace.ShouldSearch);
         Assert.Equal("greeting", trace.SkipReason);
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void A_nonpositive_route_limit_uses_the_caller_limit(int limit)
+    {
+        var request = new SearchRequest("trip", MaxResults: 7);
+        var route = QueryRoute.Default(request) with { MaxResults = limit };
+        Assert.Equal(7, route.Normalize(request).MaxResults);
+    }
 }

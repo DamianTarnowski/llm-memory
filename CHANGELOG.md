@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Added the [ranking lab](docs/RANKING.md) alongside the harbor example. Search shows ranks and weights, estimated token usage, memory types and a full-text-only option.
+- A note now contributes once per retrieval list at its best rank. Equal totals are ordered by note ID. Graph filters run before the candidate limit. An image query skips the embedding call when there are no eligible images.
+- A note too large for the remaining estimate no longer takes a result slot. The first note actually selected determines the reranker confidence check.
+- Aligned the implicit web tool packages with the Blazor references for locked restore on SDK 11.0.100 and 11.0.101.
+
 ## 2.0.0 · 2026-12-25
 
 [Upgrade from 1.0](docs/GETTING-STARTED.md#upgrading-from-10) · [Try the example](README.md#try-the-demo)

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
 
   <PropertyGroup>
+    <WebToolPackVersion>11.0.1</WebToolPackVersion>
     <OverrideHtmlAssetPlaceholders>true</OverrideHtmlAssetPlaceholders>
   </PropertyGroup>
 
@@ -14,5 +15,16 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" PrivateAssets="all" />
     <PackageReference Include="Microsoft.Extensions.Http" />
   </ItemGroup>
+
+  <!-- The SDK and an installed WASM workload can choose different implicit
+       package versions. Apply the pins after both sets of imports so locked
+       restore uses the same packs on SDK 11.0.100 and 11.0.101. -->
+  <Target Name="PinWebAssemblyPacks" BeforeTargets="ProcessFrameworkReferences" Condition="'$(TargetFramework)' == 'net11.0'">
+    <ItemGroup>
+      <KnownAspNetCorePack Update="Microsoft.AspNetCore.App.Internal.Assets" AspNetCorePackVersion="$(WebToolPackVersion)" />
+      <KnownILLinkPack Update="Microsoft.NET.ILLink.Tasks" ILLinkPackVersion="$(WebToolPackVersion)" />
+      <KnownWebAssemblySdkPack Update="Microsoft.NET.Sdk.WebAssembly.Pack" WebAssemblySdkPackVersion="$(WebToolPackVersion)" />
+    </ItemGroup>
+  </Target>
 
 </Project>

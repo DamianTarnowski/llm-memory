@@ -1,64 +1,84 @@
 @inject AuthService Auth
 
-<div class="top-row ps-3 navbar navbar-dark">
-    <div class="container-fluid">
-        <a class="navbar-brand" href="">LLM Memory</a>
-        <button title="Navigation menu" class="navbar-toggler" @onclick="ToggleNavMenu">
-            <span class="navbar-toggler-icon"></span>
-        </button>
-    </div>
+<div class="top-row">
+    <a class="brand" href="">
+        <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <path d="M5 10 16 4 27 10 16 16Z" fill="#85e5cc"/>
+            <path d="M5 16 16 22 27 16M5 22 16 28 27 22" stroke="#85e5cc" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+        </svg>
+        LLM Memory
+    </a>
+    <button class="menu-toggle" type="button" aria-expanded="@(!collapseNavMenu ? "true" : "false")"
+            aria-controls="workspace-nav" @onclick="ToggleNavMenu">
+        @(collapseNavMenu ? "Menu" : "Close")
+    </button>
 </div>
 
-<div class="@NavMenuCssClass nav-scrollable" @onclick="ToggleNavMenu">
-    <nav class="nav flex-column">
+<div id="workspace-nav" class="@NavMenuCssClass nav-scrollable" @onclick="CloseMenu">
+    <nav aria-label="Workspace">
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
-                <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> Home
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 3 21 11 M5 10V21H10V15H14V21H19V10"/></svg> Home
             </NavLink>
         </div>
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="evidence">
-                <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Evidence
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3H15L20 8V21H5ZM15 3V8H20M8 12H16M8 16H13"/></svg> Evidence
             </NavLink>
         </div>
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="search">
-                <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Search
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.8"/><path d="M15 15L21 21"/></svg> Search
+            </NavLink>
+        </div>
+        <div class="nav-item px-3">
+            <NavLink class="nav-link" href="ranking">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V14H7V20ZM11 20V4H14V20ZM18 20V9H21V20Z"/></svg> Ranking lab
             </NavLink>
         </div>
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="notes">
-                <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Notes
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6H21M9 12H21M9 18H21M3 6H4M3 12H4M3 18H4"/></svg> Notes
             </NavLink>
         </div>
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="entities">
-                <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Entities
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4H11V11H4ZM16 4H21V9H16ZM4 16H9V21H4ZM13 13H21V21H13Z"/></svg> Entities
             </NavLink>
         </div>
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="dashboard">
-                <span class="bi bi-bar-chart-line-fill-nav-menu" aria-hidden="true"></span> Dashboard
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V4M4 20H21M7 15L12 9L15 12L21 6"/></svg> Dashboard
             </NavLink>
         </div>
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="graph">
-                <span class="bi bi-share-fill-nav-menu" aria-hidden="true"></span> Graph
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10V14H2V10ZM22 3V7H18V3ZM22 17V21H18V17ZM6 11L18 5M6 13L18 19"/></svg> Graph
             </NavLink>
         </div>
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="skills">
-                <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Skill changes
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6H14M19 6H21M3 12H7M12 12H21M3 18H14M19 18H21"/><circle cx="16" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></svg> Skill changes
             </NavLink>
         </div>
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="secrets">
-                <span class="bi bi-lock-fill-nav-menu" aria-hidden="true"></span> Secrets
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11H19V21H5ZM8 11V7A4 4 0 0 1 16 7V11M12 15V17"/></svg> Secrets
             </NavLink>
+        </div>
+        <div class="nav-item px-3">
+            <NavLink class="nav-link" href="demo">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18L6 20L9 18L12 20L15 18L18 20L21 18M6 16L4 10L12 8L20 10L18 16M8 9V4H16V9M12 10V16"/></svg> Harbor demo
+            </NavLink>
+        </div>
+        <div class="nav-item px-3">
+            <a class="nav-link" href="https://github.com/DamianTarnowski/llm-memory">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5H10L12 7L14 5H20V19H14L12 21L10 19H4ZM12 7V20"/></svg> Documentation
+            </a>
         </div>
         <div class="nav-item px-3 mt-3">
             <NavLink class="nav-link" href="login">
-                <span class="bi bi-person-fill-nav-menu" aria-hidden="true"></span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 8A4 4 0 1 1 8 8A4 4 0 0 1 16 8M4 21A8 7 0 0 1 20 21"/></svg>
                 @(Auth.IsAuthenticated ? "Account" : "Sign in")
             </NavLink>
         </div>
@@ -69,6 +89,8 @@
     private bool collapseNavMenu = true;
 
     private string? NavMenuCssClass => collapseNavMenu ? "collapse" : null;
+
+    private void CloseMenu() => collapseNavMenu = true;
 
     private void ToggleNavMenu()
     {

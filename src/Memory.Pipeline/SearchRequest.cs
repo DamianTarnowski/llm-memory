@@ -9,13 +9,8 @@ public sealed record SearchRequest(
     DateTimeOffset? Since = null,
     DateTimeOffset? Until = null,
     IReadOnlyList<NoteKind>? Kinds = null,
-    /// <summary>
-    /// When set, hits are packed greedily by descending score until the
-    /// estimated token cost of their content exceeds this budget. Useful for
-    /// agent integration where the consumer cares about context window, not
-    /// row count. Token estimate is conservative (chars / 3.8) — better to
-    /// underfill than to blow the model's window.
-    /// </summary>
+    // A positive estimate limits the cost of whole notes. Selection keeps
+    // scanning for smaller notes up to the effective MaxResults count.
     int? MaxTokens = null,
     SearchContext? Context = null,
     QueryRoute? RouteOverride = null,
@@ -46,7 +41,10 @@ public sealed record SearchHitProvenance(
     double VectorScore,
     double Bm25Score,
     double GraphScore,
-    double? RerankerScore);
+    double? RerankerScore)
+{
+    public SearchFusion? Fusion { get; init; }
+}
 
 public sealed record SearchResult(
     IReadOnlyList<SearchHit> Hits,
@@ -59,7 +57,10 @@ public sealed record SearchResult(
     /// </summary>
     bool Abstain = false,
     string? AbstainReason = null,
-    SearchRouteTrace? Route = null);
+    SearchRouteTrace? Route = null)
+{
+    public SearchBudget? Budget { get; init; }
+}
 
 public enum SearchMode
 {
@@ -175,7 +176,7 @@ public sealed record QueryRoute(
         SkipReason: SkipReason,
         BlobFilters: BlobFilters);
 
-    private static double ClampWeight(double value)
+    internal static double ClampWeight(double value)
     {
         if (double.IsNaN(value) || double.IsInfinity(value)) return 1.0;
         return Math.Clamp(value, 0.0, 2.0);

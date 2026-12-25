@@ -44,6 +44,8 @@ npm test
 
 Playwright starts the web project on a loopback port. It changes the date and byte limit, verifies the original range and checks for external requests and horizontal overflow. Desktop and phone screenshots are written under `tests/browser/artifacts`. Review a new desktop capture before replacing the one in `docs/images`.
 
+The [ranking checks](tests/browser/ranking.spec.mjs) cover the effect of a weight change, equal scores and the keyboard controls on both screen sizes. The connected test also runs a full-text search against the temporary API with and without room for a complete note.
+
 The [export test](tests/browser/export.spec.mjs) records the exact output from the two fictional notes at all 49 slider positions. It creates `tests/browser/artifacts/llm-memory-demo.html`, reopens it offline and compares every JSON payload and highlighted source range. Only the two built-in demo notes enter this file.
 
 The test renders both LF and CRLF checkouts of the embedded CSS and JavaScript. Only these two assets use the published file's CRLF convention. Source excerpts and JSON keep their original bytes. To compare the entire export with a previously downloaded copy, set `MEMORY_DEMO_REFERENCE` to its absolute path outside the test output directory before running `npm test`. The [2.0.0 release](https://github.com/DamianTarnowski/llm-memory/releases/tag/v2.0.0) includes a checksum for the reference file.

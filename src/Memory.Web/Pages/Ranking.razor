@@ -1,0 +1,187 @@
+@page "/ranking"
+@using Memory.Domain
+@using System.Globalization
+
+<PageTitle>Ranking lab · LLM Memory</PageTitle>
+
+<div class="lab">
+    <header class="lab-top">
+        <div>
+            <p class="eyebrow">Ranking lab</p>
+            <h1>Why did this note win?</h1>
+            <p>Try reciprocal rank fusion with three sample notes. Everything here runs in your browser.</p>
+        </div>
+        <a href="search">Search your memory</a>
+    </header>
+
+    @{
+        var ranked = Rank();
+        var high = ranked.Length > 0 ? ranked[0].Votes.Score : 0;
+        var winners = ranked.Count(row => row.Votes.Score == high);
+    }
+    <div class="question">
+        <div>
+            <span>Example query</span>
+            <strong>Where do I pick up my skis?</strong>
+        </div>
+        <p class="verdict" role="status" @ref="verdictBox" tabindex="-1" aria-live="polite">
+            @if (ranked.Length == 0)
+            {
+                <span>Choose at least one source to see a ranking.</span>
+            }
+            else if (winners > 1)
+            {
+                <span>@winners notes tie for first. The note ID decides their display order.</span>
+            }
+            else
+            {
+                <strong>@ranked[0].Title</strong>
+                <span> leads with @Amount(high) points.</span>
+            }
+        </p>
+    </div>
+
+    <div class="workspace">
+        <section class="controls" aria-labelledby="control-title">
+            <h2 id="control-title">Search sources</h2>
+            <p>Pick the lists that get a vote.</p>
+            <div class="sources">
+                <label><input type="checkbox" @bind="textVector" /> <i class="text-vector"></i>Text vector</label>
+                <label><input type="checkbox" @bind="fullText" /> <i class="full-text"></i>Full text</label>
+                <label><input type="checkbox" @bind="graph" /> <i class="graph"></i>Graph</label>
+                <label><input type="checkbox" @bind="image" /> <i class="image"></i>Image vector</label>
+            </div>
+            <div class="adjustments" id="rank-adjustments" data-open="@(showSettings ? "true" : "false")">
+                <div class="adjust">
+                    <label for="desk-rank">Collection desk rank <output for="desk-rank">@deskRank</output></label>
+                    <input type="range" id="desk-rank" min="2" max="100" step="1" @bind="deskRank" @bind:event="oninput"
+                           aria-describedby="desk-help" />
+                    <p id="desk-help">Moves this note in each list where it appears. Only three notes are shown.</p>
+                </div>
+                <div class="adjust">
+                    <label for="rank-k">Ranking constant <output for="rank-k">@k</output></label>
+                    <input type="range" id="rank-k" min="1" max="100" step="1" @bind="k" @bind:event="oninput"
+                           aria-describedby="rank-help" />
+                    <p id="rank-help">Lower values give first place more weight. The search service uses @SearchFusion.DefaultK.</p>
+                </div>
+                <div class="adjust">
+                    <label for="full-weight">Full text weight <output for="full-weight">@WeightLabel</output></label>
+                    <input type="range" id="full-weight" min="1" max="8" step="1" @bind="weightQuarters"
+                           @bind:event="oninput" disabled="@(!fullText)" aria-describedby="weight-help"
+                           aria-valuetext="@WeightLabel" />
+                    <p id="weight-help">The default is 1. At 2, the full-text list contributes twice as much.</p>
+                </div>
+            </div>
+            <div class="actions">
+                <button type="button" class="adjust-toggle" aria-controls="rank-adjustments"
+                        aria-expanded="@(showSettings ? "true" : "false")" @onclick="() => showSettings = !showSettings">
+                    @(showSettings ? "Hide controls" : "Tune ranks")
+                </button>
+                <button type="button" class="reset" @onclick="Reset">Reset example</button>
+            </div>
+        </section>
+
+        <section class="ranking" aria-labelledby="ranking-title">
+            <div class="ranking-top">
+                <h2 id="ranking-title">Ranked notes</h2>
+                <span>Points per list = weight / (@k + rank)</span>
+            </div>
+            <ol>
+                @foreach (var entry in ranked)
+                {
+                    var votes = entry.Votes;
+                    <li @key="entry.Id" data-note="@entry.Id" data-leader="@(votes.Score == high ? "true" : "false")">
+                        <div class="note-title">
+                            <span class="id" aria-hidden="true">@entry.Id</span>
+                            <h3>@entry.Title</h3>
+                            <span class="score">@Amount(votes.Score)</span>
+                        </div>
+                        <p>@entry.Body</p>
+                        <div class="bar" aria-hidden="true">
+                            @foreach (var part in Parts(votes))
+                            {
+                                <span class="@part.Color" style="@Width(part.Value, high)"></span>
+                            }
+                        </div>
+                        <ul class="parts" aria-label="Contributions">
+                            @foreach (var part in Parts(votes))
+                            {
+                                <li>
+                                    <i class="@part.Color"></i>
+                                    @part.Name #@part.Rank
+                                    <span>@Amount(part.Value)</span>
+                                </li>
+                            }
+                        </ul>
+                    </li>
+                }
+            </ol>
+            <aside>
+                <h3>Try the tipping point</h3>
+                <p>With the default sources and constant, move the desk note to rank 62. Its two votes of 1/122 add up to one vote of 1/61. At rank 63 it falls behind.</p>
+                <button type="button" @onclick="ShowTie">Show the tie</button>
+            </aside>
+            <p class="explain">The bars compare each score with the leader. A missing note contributes zero. Real searches can also apply age weighting and reranking afterwards.</p>
+        </section>
+    </div>
+</div>
+
+@code {
+    private bool textVector = true;
+    private bool fullText = true;
+    private bool graph;
+    private bool image;
+    private ElementReference verdictBox;
+    private bool showSettings;
+    private int weightQuarters = 4;
+    private double FullTextWeight => weightQuarters / 4d;
+    private string WeightLabel => FullTextWeight.ToString("0.##", CultureInfo.InvariantCulture);
+    private int deskRank = 2;
+    private int k = SearchFusion.DefaultK;
+
+    private sealed record Example(string Id, string Title, string Body, SearchFusion Votes);
+
+    private Example[] Rank()
+    {
+        Example[] examples =
+        [
+            new("A", "Rental terms", "Show your booking confirmation when you collect the equipment.",
+                new(k, textVector ? 1 : null, null, graph ? 2 : null, null)),
+            new("B", "Collection desk", "Pick up your skis at desk B by the north entrance.",
+                new(k, textVector ? deskRank : null, fullText ? deskRank : null, null, image ? deskRank : null, FullTextWeight: FullTextWeight)),
+            new("C", "Trail map", "The map marks the ski pickup point in orange.",
+                new(k, null, fullText ? 1 : null, graph ? 1 : null, image ? 1 : null, FullTextWeight: FullTextWeight))
+        ];
+        return [.. examples.Where(row => row.Votes.Score > 0)
+            .OrderByDescending(row => row.Votes.Score).ThenBy(row => row.Id, StringComparer.Ordinal)];
+    }
+
+    private static IEnumerable<(string Color, string Name, int Rank, double Value)> Parts(SearchFusion votes)
+    {
+        if (votes.TextVectorRank is int t) yield return ("text-vector", "Text vector", t, votes.Contribution(t));
+        if (votes.FullTextRank is int f) yield return ("full-text", "Full text", f, votes.Contribution(f, votes.FullTextWeight));
+        if (votes.GraphRank is int g) yield return ("graph", "Graph", g, votes.Contribution(g));
+        if (votes.ImageRank is int i) yield return ("image", "Image vector", i, votes.Contribution(i));
+    }
+
+    private static string Amount(double score) => score.ToString("F6", CultureInfo.InvariantCulture);
+    private static string Width(double value, double top) =>
+        FormattableString.Invariant($"width:{value / top * 100:0.######}%");
+
+    private void Reset()
+    {
+        textVector = fullText = true;
+        graph = image = false;
+        weightQuarters = 4;
+        deskRank = 2;
+        k = SearchFusion.DefaultK;
+    }
+
+    private async Task ShowTie()
+    {
+        Reset();
+        deskRank = k + 2;
+        showSettings = true;
+        await verdictBox.FocusAsync();
+    }
+}

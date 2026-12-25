@@ -1,0 +1,141 @@
+.lab {
+    --ink: #132d42;
+    --quiet: #465e73;
+    --line: #d3e1e8;
+    --teal: #006659;
+    --paper: #fff;
+    --pale: #eff8f6;
+    color: var(--ink);
+    max-width: 77rem;
+    margin: 0 auto;
+    font: 1rem/1.5 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+}
+.lab p, .lab h1, .lab h2, .lab h3 { margin: 0; }
+.lab h1 { font-size: clamp(1.95rem, 3.2vw, 2.85rem); font-weight: 730; letter-spacing: -.045em; line-height: 1.12; }
+.lab h2 { font-size: 1.22rem; font-weight: 680; letter-spacing: -.02em; }
+.lab h3 { font-size: 1.06rem; font-weight: 670; }
+.lab p { color: var(--quiet); }
+.lab a, .lab aside button {
+    color: var(--teal);
+    font-weight: 650;
+    text-decoration: underline;
+    text-underline-offset: .18rem;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+}
+.lab :is(a, button, input):focus-visible { outline: 3px solid #9140ba; outline-offset: 3px; }
+.lab-top, .ranking-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .35rem 1rem;
+    flex-wrap: wrap;
+}
+.lab .eyebrow {
+    text-transform: uppercase;
+    color: var(--teal);
+    font-size: .79rem;
+    letter-spacing: .14em;
+    font-weight: 720;
+    margin-bottom: .45rem;
+}
+.lab h1 + p { margin-top: .6rem; }
+.question {
+    margin: 1.35rem 0 1.6rem;
+    border-radius: 16px;
+    padding: 1.1rem 1.4rem;
+    background: #102c40;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem 1.4rem;
+    flex-wrap: wrap;
+}
+.question > div > span { display:block; font-size: .9rem; font-weight: 600; color: #8de7cd; }
+.question > div > strong { font-size: clamp(1.1rem, 2vw, 1.45rem); letter-spacing: -.02em; }
+.workspace { display: grid; grid-template-columns: minmax(15rem, 28%) 1fr; align-items: start; gap: clamp(1.4rem, 2.4vw, 2rem); }
+.workspace > * { min-width: 0; }
+.controls, .ranking > ol > li { border-radius: 1rem; border: 1px solid var(--line); background: var(--paper); }
+.controls { padding: clamp(1rem, 1.55vw, 1.4rem); }
+.controls p, .lab .explain, .ranking-top span { font-size: .9rem; margin-top: .4rem; color: var(--quiet); }
+.sources { display: grid; margin: .85rem 0; }
+.sources label { display: flex; align-items: center; gap: .66rem; cursor: pointer; min-height: 44px; font-weight: 570; }
+.lab input { accent-color: var(--teal); cursor: pointer; }
+.sources input { width: 1.2rem; height: 1.2rem; margin: 0; flex: none; }
+.lab i { width: .68rem; height: .68rem; flex: none; border-radius: 3px; }
+.text-vector { background: #2464ce; }
+.full-text { background: #00846e; }
+.graph { background: #934399; }
+.image { background: #ba5321; }
+.adjust { border-top: 1px solid var(--line); padding: 1rem 0; }
+.adjust label { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-weight: 620; }
+.adjust output { font-variant-numeric: tabular-nums; min-width: 2.3rem; text-align: center; color: var(--teal); background: var(--pale); padding: .18rem .35rem; border-radius: .5rem; }
+.adjust input { width: 100%; margin-top: .15rem; display: block; min-height: 2.1rem; }
+.adjust input + p { margin-top: .1rem; }
+.adjust-toggle { display: none; }
+.reset, .adjust-toggle {
+    border-radius: .7rem;
+    min-height: 45px;
+    background: var(--paper);
+    width: 100%;
+    border: 1px solid var(--teal);
+    color: var(--teal);
+    font-weight: 650;
+}
+.reset:hover { background: var(--pale); }
+.ranking-top span { font-variant-numeric: tabular-nums; margin-top: 0; }
+.lab .verdict { color: #cefff2; font-size: .99rem; font-variant-numeric: tabular-nums; }
+.verdict:focus-visible { outline: 3px solid #ffe39d; outline-offset: 3px; }
+.ranking-top { margin-bottom: 1rem; }
+.ranking ol, .parts { list-style: none; padding: 0; }
+.ranking > ol > li { margin-bottom: .8rem; padding: 1rem 1.1rem; }
+.ranking > ol > li[data-leader=true] { border-color: #69bcae; box-shadow: inset 3px 0 var(--teal); }
+.note-title { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
+.id {
+    font-size: .85rem;
+    font-weight: 720;
+    background: #e8eef5;
+    min-width: 1.8rem;
+    line-height: 1.8rem;
+    text-align: center;
+    border-radius: .55rem;
+}
+.score { font: 650 1.04rem/1.4 ui-monospace, Consolas, monospace; margin-left: auto; }
+.note-title + p { margin: .4rem 0 .8rem; font-size: .95rem; }
+.bar { display: flex; height: .8rem; background: #eaf0f6; border-radius: .38rem; overflow: hidden; }
+.parts { display: flex; flex-wrap: wrap; gap: .2rem 1rem; font-size: .85rem; margin-top: .55rem; }
+.parts li { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.parts span { font-variant-numeric: tabular-nums; color: var(--quiet); }
+aside { background: var(--pale); padding: 1.1rem 1.3rem .6rem; border-radius: .9rem; }
+aside button { border: 0; background: none; padding: 0; }
+.lab aside p { margin-top: .5rem; font-size: .95rem; }
+.lab .explain { margin-top: .9rem; }
+@media (max-width: 1080px) {
+    .workspace { grid-template-columns: 1fr; }
+    .sources { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: .15rem .65rem; }
+    .adjustments { display: grid; grid-template-columns: 1fr 1fr; column-gap: 1.3rem; }
+    .adjustments[data-open=false] { display: none; }
+    .actions { display: flex; gap: .6rem; }
+    .adjust-toggle { display: block; color: white; background: var(--teal); }
+}
+@media (max-width: 740px) {
+    .adjustments { display: block; }
+    .actions { font-size: .88rem; }
+    .lab-top a { display: none; }
+    .lab-top h1 { font-size: clamp(1.62rem, 6.7vw, 1.95rem); }
+    .lab-top p:not(.eyebrow) { font-size: .93rem; }
+    .controls { padding: .85rem; }
+    .controls p { margin-top: .2rem; }
+    .sources { margin: .45rem 0 .65rem; }
+    .workspace { gap: 1rem; }
+    .question { margin: .65rem 0 1rem; padding: 1rem; gap: .3rem; }
+    .sources { grid-template-columns: repeat(auto-fit, minmax(min(121px, 100%), 1fr)); font-size: .88rem; }
+    .sources label { gap: .42rem; }
+    .lab-top { align-items: start; }
+    .ranking > ol > li { padding: .9rem; }
+    .note-title { gap: .4rem; }
+    .lab .note-title h3 { font-size: 1rem; }
+}

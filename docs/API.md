@@ -86,7 +86,13 @@ For extraction, send `{"source":"dispatch","content":"The night ferry boards at 
 }
 ```
 
-Use `tags`, `since`, `until`, `kinds` and `memoryTypes` to filter. Invalid filter names are rejected. `maxTokens` packs complete notes by an estimate. Use `/api/recall` for an exact byte budget. A route can specify `variants`, stream flags and weights. [Architecture](ARCHITECTURE.md) explains the modes.
+Each source applies the project, `tags`, `since`, `until`, `kinds` and `memoryTypes` filters before limiting candidates. Dates are inclusive and converted to UTC. Invalid filter names are rejected. A route can specify `variants`, stream flags and weights.
+
+For a matching note, `provenance.fusion` exposes the constant `k`, the four ranks, their weights and the score before age weighting or reranking. A missing rank contributes zero. For example, a single full-text hit at rank 1 with a weight of 1.5 contributes `1.5 / 61`. For compatibility, `fromVector` can mean a text or image match and `vectorScore` is the larger of the two vector contributions.
+
+A positive `maxTokens` packs complete notes in ranking order. The estimate for one note is 32 plus the .NET string length divided by 3.8, rounded up. If the next note would exceed the remaining allowance, selection continues down the list. The effective count limit applies to returned notes. The optional `budget` object gives the limit, estimated use and the number of notes examined but skipped for size. For an exact serialized byte limit, use `/api/recall`.
+
+[Worked example](RANKING.md) · [Routing modes](ARCHITECTURE.md) · [HTTP and browser checks](../scripts/qa/roundtrip.py)
 
 `POST /api/chat` takes `query`, `maxHits`, `maxContextTokens` and optional `context` and `route`. It sends selected notes to the chat provider. The SSE stream starts with a context frame and a numbered list of source IDs, emits text deltas or an error and finishes with `[DONE]`. Generated citations still need checking.
 

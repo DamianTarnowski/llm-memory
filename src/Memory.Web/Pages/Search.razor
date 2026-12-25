@@ -1,126 +1,240 @@
 @page "/search"
+@using System.Globalization
+@using Memory.Domain
 @inject ApiClient Api
+@implements IDisposable
 
-<PageTitle>Memory — Search</PageTitle>
+<PageTitle>Search · LLM Memory</PageTitle>
 
-<h1>Search memory</h1>
+<div class="memory-search">
+    <header>
+        <div>
+            <p class="eyebrow">Retrieval</p>
+            <h1>Search memory</h1>
+            <p>Find a note and see which sources contributed to its rank.</p>
+        </div>
+        <a href="ranking">Try the ranking lab</a>
+    </header>
 
-<div class="input-group mb-2">
-    <input class="form-control" @bind="query" @bind:event="oninput" @onkeyup="OnKey" placeholder="natural language query…" />
-    <button class="btn btn-primary" @onclick="DoSearch" disabled="@(searching || string.IsNullOrWhiteSpace(query))">
-        @(searching ? "Searching…" : "Search")
-    </button>
-</div>
+    <form @onsubmit="DoSearch" @onsubmit:preventDefault>
+        <fieldset disabled="@searching">
+            <legend>Search and filter notes</legend>
+            <label for="question">Search query</label>
+            <div class="ask">
+                <input id="question" type="search" @bind="query" @bind:event="oninput"
+                       placeholder="Ski pickup" required />
+                <button class="primary" type="submit" disabled="@(searching || string.IsNullOrWhiteSpace(query))">
+                    @(searching ? "Searching…" : "Search")
+                </button>
+            </div>
 
-<div class="card p-2 mb-3">
-    <div class="d-flex flex-wrap gap-2 align-items-center">
-        <span class="text-muted small">Filters:</span>
-        <input class="form-control form-control-sm" style="width: 220px;" placeholder="tags (comma-separated)" @bind="tagsRaw" />
-        <input type="date" class="form-control form-control-sm" style="width: 160px;" @bind="sinceDate" placeholder="since" />
-        <input type="date" class="form-control form-control-sm" style="width: 160px;" @bind="untilDate" placeholder="until" />
-        <button class="btn btn-sm btn-outline-secondary" @onclick="ClearFilters">Clear</button>
-        @if (HasFilters)
-        {
-            <span class="badge bg-secondary">filtered</span>
-        }
-    </div>
-    <div class="d-flex flex-wrap gap-1 align-items-center mt-2">
-        <span class="text-muted small me-1">Kinds:</span>
-        @foreach (var k in AllKinds)
-        {
-            var selected = selectedKinds.Contains(k);
-            <button class="btn btn-sm @(selected ? "btn-primary" : "btn-outline-secondary")"
-                    @onclick="() => ToggleKind(k)" type="button">
-                @k
-            </button>
-        }
-    </div>
-</div>
+            <div class="method">
+                <label><input type="checkbox" @bind="fullTextOnly" aria-describedby="search-method" /> Full text only</label>
+                <span class="hint" id="search-method">
+                    @(fullTextOnly ? "PostgreSQL will search the text without a model." : "The server’s search settings may use paid models.")
+                </span>
+            </div>
 
-@if (error is not null)
-{
-    <div class="alert alert-danger">@error</div>
-}
+            <div class="filter-grid">
+                <label>Tags, separated by commas
+                    <input @bind="tagsRaw" @bind:event="oninput" placeholder="rental, winter" />
+                </label>
+                <label>From (UTC)
+                    <input type="date" @bind="sinceDate" @bind:event="oninput" />
+                </label>
+                <label>Through (UTC)
+                    <input type="date" @bind="untilDate" @bind:event="oninput" />
+                </label>
+                <label>Estimated token budget
+                    <input type="number" min="1" max="2147483647" step="1" @bind="budgetInput" @bind:event="oninput" placeholder="No limit" aria-describedby="estimate" />
+                </label>
+            </div>
+            <p class="hint" id="estimate">The budget counts whole notes. It estimates text length and adds 32 tokens per note.</p>
 
-@if (result is not null && result.Abstain)
-{
-    <div class="alert alert-warning">
-        <strong>No relevant memory found.</strong>
-        @if (!string.IsNullOrEmpty(result.AbstainReason))
-        {
-            <span class="text-muted small ms-2">(@result.AbstainReason)</span>
-        }
-        @if (result.TotalCandidates > 0)
-        {
-            <div class="text-muted small mt-1">@result.TotalCandidates candidates were evaluated but none reached the confidence threshold.</div>
-        }
-    </div>
-}
-else if (result is not null)
-{
-    <p class="text-muted">@result.Hits.Count hits / @result.TotalCandidates candidates</p>
-    @foreach (var hit in result.Hits)
-    {
-        <div class="card mb-2 p-3">
-            <div class="d-flex align-items-center gap-2 flex-wrap">
-                <strong>score: @hit.Score.ToString("0.0000")</strong>
-                @if (hit.Provenance is { } p)
+            <div class="kinds" role="group" aria-labelledby="kinds-label">
+                <span id="kinds-label" class="filter-label">Note kind</span>
+                @foreach (var kind in AllKinds)
                 {
-                    @if (p.FromVector) { <span class="badge bg-primary" title="dense vector match — score @p.VectorScore.ToString("0.0000")">vector</span> }
-                    @if (p.FromBm25) { <span class="badge bg-success" title="PostgreSQL full-text match — score @p.Bm25Score.ToString("0.0000")">full text</span> }
-                    @if (p.FromGraph) { <span class="badge bg-info text-dark" title="graph PPR match — score @p.GraphScore.ToString("0.0000")">graph</span> }
-                    @if (p.RerankerScore is { } r) { <span class="badge bg-warning text-dark" title="LLM relevance score">rerank: @r.ToString("0.00")</span> }
+                    <button type="button" aria-pressed="@(selectedKinds.Contains(kind) ? "true" : "false")"
+                            @onclick="() => ToggleKind(kind)">@kind</button>
                 }
             </div>
-            <div class="mt-1">@hit.Content</div>
-            @if (hit.RelatedEntityIds.Length > 0)
-            {
-                <div class="text-muted small mt-1">@hit.RelatedEntityIds.Length related entities</div>
-            }
-        </div>
+            <div class="kinds" role="group" aria-labelledby="types-label">
+                <span id="types-label" class="filter-label">Memory type</span>
+                @foreach (var type in AllTypes)
+                {
+                    <button type="button" aria-pressed="@(selectedTypes.Contains(type) ? "true" : "false")"
+                            @onclick="() => ToggleType(type)">@type</button>
+                }
+                <button type="button" class="clear" @onclick="ClearFilters" disabled="@(!HasFilters)">Clear filters</button>
+            </div>
+        </fieldset>
+    </form>
+
+    @if (error is not null)
+    {
+        <div class="notice problem" role="alert">@error</div>
     }
-}
+    <div role="status" aria-live="polite">
+        @if (searching)
+        {
+            <p>Looking for notes…</p>
+        }
+        else if (result is not null)
+        {
+            <h2>Results for “@submittedQuery”</h2>
+            <p>@result.Hits.Count returned from @result.TotalCandidates @(result.TotalCandidates == 1 ? "candidate" : "candidates")</p>
+            @if (result.Route is { } route)
+            {
+                <p class="hint">@(route.QueryType == "full_text" ? "Full text only" : route.Mode) · Up to @route.MaxResults notes</p>
+            }
+            @if (result.Budget is { } budget)
+            {
+                <p class="hint">Estimated use of @budget.EstimatedTokens out of @budget.Limit tokens. Skipped @budget.SkippedNotes @(budget.SkippedNotes == 1 ? "note" : "notes") for size.</p>
+            }
+            @if (result.Abstain || result.Hits.Count == 0)
+            {
+                <div class="notice">
+                    @(result.AbstainReason ?? (result.Budget?.SkippedNotes > 0
+                        ? "No note fits this budget. Increase it or clear the limit."
+                        : "No results. Try different words or clear the filters."))
+                </div>
+            }
+        }
+    </div>
+
+    @if (result is { Abstain: false })
+    {
+        @foreach (var hit in result.Hits)
+        {
+            <article class="note" @key="hit.NoteId">
+                <div class="meta">
+                    <strong>Score @Number(hit.Score)</strong>
+                    @if (hit.Provenance is { } source)
+                    {
+                        @if (source.Fusion is { } trace)
+                        {
+                            @if (trace.TextVectorRank.HasValue) { <span>Text vector</span> }
+                            @if (trace.ImageRank.HasValue) { <span>Image vector</span> }
+                        }
+                        else if (source.FromVector)
+                        {
+                            <span>Vector</span>
+                        }
+                        @if (source.FromBm25) { <span>Full text</span> }
+                        @if (source.FromGraph) { <span>Graph</span> }
+                        @if (source.RerankerScore is double r) { <span>Reranked @Number(r)</span> }
+                    }
+                </div>
+                <p class="content-text">@hit.Content</p>
+                @if (hit.RelatedEntityIds.Length > 0)
+                {
+                    <p class="hint">@hit.RelatedEntityIds.Length related @(hit.RelatedEntityIds.Length == 1 ? "entity" : "entities")</p>
+                }
+                @if (hit.Provenance?.Fusion is { } fusion)
+                {
+                    <details>
+                        <summary>How the scores combined</summary>
+                        <dl>
+                            @Contribution(fusion, fusion.TextVectorRank, fusion.TextVectorWeight, "Text vector")
+                            @Contribution(fusion, fusion.FullTextRank, fusion.FullTextWeight, "Full text")
+                            @Contribution(fusion, fusion.GraphRank, fusion.GraphWeight, "Graph")
+                            @Contribution(fusion, fusion.ImageRank, fusion.ImageWeight, "Image vector")
+                        </dl>
+                        <p>Fusion score <strong>@Number(fusion.Score)</strong> before age weighting or reranking.</p>
+                    </details>
+                }
+            </article>
+        }
+    }
+</div>
 
 @code {
-    static readonly string[] AllKinds = new[] { "Observation", "Decision", "Learning", "Error", "Pattern", "General" };
+    private static readonly string[] AllKinds = ["Observation", "Decision", "Learning", "Error", "Pattern", "General"];
+    private static readonly string[] AllTypes = Enum.GetNames<MemoryType>();
+    private readonly HashSet<string> selectedTypes = [];
+    private bool fullTextOnly;
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly HashSet<string> selectedKinds = [];
+    private string query = "";
+    private string submittedQuery = "";
+    private string tagsRaw = "";
+    private DateTime? sinceDate;
+    private DateTime? untilDate;
+    private string budgetInput = "";
+    private bool searching;
+    private string? error;
+    private SearchResultDto? result;
 
-    string query = "";
-    string tagsRaw = "";
-    DateTime? sinceDate;
-    DateTime? untilDate;
-    HashSet<string> selectedKinds = new();
-    bool searching = false;
-    string? error;
-    SearchResultDto? result;
+    private bool HasFilters => !string.IsNullOrWhiteSpace(tagsRaw) || sinceDate.HasValue ||
+        untilDate.HasValue || selectedKinds.Count > 0 || selectedTypes.Count > 0 || !string.IsNullOrEmpty(budgetInput);
 
-    bool HasFilters => !string.IsNullOrWhiteSpace(tagsRaw) || sinceDate.HasValue || untilDate.HasValue || selectedKinds.Count > 0;
+    private static string Number(double score) => score.ToString("F6", CultureInfo.InvariantCulture);
 
-    void ToggleKind(string k)
+    private RenderFragment Contribution(SearchFusion fusion, int? rank, double weight, string name) => @<text>
+        @if (rank is int position)
+        {
+            <div class="contribution">
+                <dt>@name</dt>
+                <dd>@weight.ToString("G", CultureInfo.InvariantCulture) / (@fusion.K + @position) = @Number(fusion.Contribution(position, weight))</dd>
+            </div>
+        }
+    </text>;
+
+    private void ToggleKind(string kind)
     {
-        if (!selectedKinds.Add(k)) selectedKinds.Remove(k);
+        if (!selectedKinds.Add(kind)) selectedKinds.Remove(kind);
     }
 
-    async Task DoSearch()
+    private void ToggleType(string type)
     {
-        if (string.IsNullOrWhiteSpace(query)) return;
-        searching = true;
+        if (!selectedTypes.Add(type)) selectedTypes.Remove(type);
+    }
+
+    private async Task DoSearch()
+    {
+        if (searching || string.IsNullOrWhiteSpace(query)) return;
         error = null;
+        result = null;
+        if (sinceDate > untilDate)
+        {
+            error = "Choose an end date on or after the start date.";
+            return;
+        }
+        int? tokenBudget = null;
+        if (!string.IsNullOrWhiteSpace(budgetInput))
+        {
+            if (!int.TryParse(budgetInput, NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value <= 0)
+            {
+                error = "Use a positive whole number for the budget or leave it blank.";
+                return;
+            }
+            tokenBudget = value;
+        }
+
+        submittedQuery = query.Trim();
+        searching = true;
         try
         {
-            var tags = string.IsNullOrWhiteSpace(tagsRaw)
-                ? null
-                : tagsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(t => t.ToLowerInvariant())
-                    .Distinct()
-                    .ToList();
-            DateTimeOffset? since = sinceDate is { } sd ? new DateTimeOffset(sd, TimeSpan.Zero) : null;
-            DateTimeOffset? until = untilDate is { } ud ? new DateTimeOffset(ud.AddDays(1).AddTicks(-1), TimeSpan.Zero) : null;
-            var kinds = selectedKinds.Count > 0 ? selectedKinds.ToList() : null;
-            result = await Api.SearchAsync(query, 10, tags, since, until, kinds);
+            var tags = tagsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(t => t.ToLowerInvariant()).Distinct().ToList();
+            var since = sinceDate is { } sd ? new DateTimeOffset(sd.Date, TimeSpan.Zero) : (DateTimeOffset?)null;
+            var until = untilDate is { } ud
+                ? new DateTimeOffset(ud.Date.AddTicks(TimeSpan.TicksPerDay - 1), TimeSpan.Zero) : (DateTimeOffset?)null;
+            result = await Api.SearchAsync(submittedQuery, 10, tags.Count > 0 ? tags : null,
+                since, until, selectedKinds.Count > 0 ? [.. selectedKinds] : null,
+                selectedTypes.Count > 0 ? [.. selectedTypes] : null, ct: lifetime.Token,
+                maxTokens: tokenBudget, fullTextOnly: fullTextOnly);
+            if (result is null) error = "No response from the memory service. Try again.";
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
         {
-            error = ex.Message;
+            error = "Your account cannot search this memory. Check your sign-in and project.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            error = "The search could not finish. Check your connection and try again.";
         }
         finally
         {
@@ -128,13 +242,22 @@ else if (result is not null)
         }
     }
 
-    void ClearFilters()
+    private void ClearFilters()
     {
         tagsRaw = "";
-        sinceDate = null;
-        untilDate = null;
+        sinceDate = untilDate = null;
+        budgetInput = "";
         selectedKinds.Clear();
+        selectedTypes.Clear();
+        result = null;
+        submittedQuery = "";
+        error = null;
     }
 
-    Task OnKey(KeyboardEventArgs e) => e.Key == "Enter" ? DoSearch() : Task.CompletedTask;
+    public void Dispose()
+    {
+        if (lifetime.IsCancellationRequested) return;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
 }

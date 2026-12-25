@@ -139,7 +139,9 @@ public sealed class ApiClient(HttpClient http)
         DateTimeOffset? until = null,
         IReadOnlyList<string>? kinds = null,
         IReadOnlyList<string>? memoryTypes = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int? maxTokens = null,
+        bool fullTextOnly = false)
     {
         var body = new
         {
@@ -150,8 +152,20 @@ public sealed class ApiClient(HttpClient http)
             until,
             kinds,
             memoryTypes,
+            maxTokens,
+            route = fullTextOnly ? new
+            {
+                mode = "memory_medium",
+                queryType = "full_text",
+                useBm25Search = true,
+                useVectorSearch = false,
+                useGraph = false,
+                useImageSearch = false,
+                useQueryExpansion = false,
+                useReranker = false
+            } : null,
         };
-        var response = await http.PostAsJsonAsync("api/search", body, ct);
+        using var response = await http.PostAsJsonAsync("api/search", body, ct);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<SearchResultDto>(cancellationToken: ct);
     }
@@ -198,38 +212,6 @@ public sealed record StaleNoteDto(Guid Id, string Content, string Kind, List<str
 public sealed record StaleNotesDto(bool HasData, int OlderThanDays, DateTimeOffset CutoffUtc, int TotalActiveCount, int StaleCount, double? StaleRatioPercent, List<StaleNoteDto> Items);
 public sealed record ReflectionDto(Guid Id, string Scope, string Summary, DateTimeOffset GeneratedAt, string GeneratorModel);
 public sealed record EntityDto(Guid Id, string Name, string Kind, Dictionary<string, string> Attributes, DateTimeOffset FirstSeenAt, DateTimeOffset LastSeenAt);
-public sealed record SearchHitDto(Guid NoteId, string Content, double Score, Guid[] RelatedEntityIds, SearchProvenanceDto? Provenance);
-public sealed record SearchProvenanceDto(
-    bool FromVector,
-    bool FromBm25,
-    bool FromGraph,
-    double VectorScore,
-    double Bm25Score,
-    double GraphScore,
-    double? RerankerScore);
-public sealed record SearchRouteTraceDto(
-    string OriginalQuery,
-    string StandaloneQuery,
-    string Mode,
-    string QueryType,
-    bool ShouldSearch,
-    List<string> QueryVariants,
-    int MaxResults,
-    bool UseVectorSearch,
-    bool UseBm25Search,
-    bool UseGraph,
-    bool UseReranker,
-    bool UseQueryExpansion,
-    bool UseImageSearch,
-    double VectorWeight,
-    double Bm25Weight,
-    double GraphWeight,
-    double ImageWeight,
-    string? RouterModel,
-    double? Confidence,
-    string? SkipReason,
-    Dictionary<string, string>? BlobFilters);
-public sealed record SearchResultDto(int TotalCandidates, List<SearchHitDto> Hits, bool Abstain = false, string? AbstainReason = null, SearchRouteTraceDto? Route = null);
 public sealed record EdgeDto(Guid Id, Guid From, Guid To, string Relation, DateTimeOffset RecordedAt, DateTimeOffset? InvalidatedAt);
 public sealed record SecretsStatusDto(bool Configured, string Address, string Mount);
 public sealed record SecretPathsDto(string[] Paths);

@@ -29,6 +29,26 @@ try {
   await expect(page.getByText('Verified at last check')).toBeVisible();
   await page.getByRole('button', { name: 'Read source' }).click();
   await expect(page.locator('mark')).toContainText('Pier 12');
+  await page.getByRole('link', { name: 'Search', exact: true }).click();
+  await page.getByRole('searchbox', { name: 'Search query' }).fill('night ferry');
+  await page.getByLabel('Full text only').check();
+  await page.getByRole('button', { name: 'Decision', exact: true }).click();
+  const budget = page.getByLabel('Estimated token budget');
+  await budget.fill('32');
+  const search = page.getByRole('button', { name: 'Search', exact: true });
+  await search.click();
+  await expect(page.getByText('No complete note fits the estimated token budget.')).toBeVisible();
+  await expect(page.locator('.note')).toHaveCount(0);
+  await budget.fill('1000');
+  await search.click();
+  await expect(page.locator('.note')).toHaveCount(1);
+  await expect(page.locator('.note')).toContainText('Pier 12');
+  await page.getByText('How the scores combined').click();
+  await expect(page.locator('.contribution')).toHaveCount(1);
+  await expect(page.locator('.contribution')).toContainText('1 / (60 + 1) = 0.016393');
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(page.getByLabel('Full text only')).toBeChecked();
+  await expect(page.locator('.note')).toHaveCount(0);
   await page.getByRole('link', { name: 'Skill changes' }).click();
   const suggest = page.getByRole('button', { name: 'Suggest', exact: true });
   const auto = page.getByRole('button', { name: 'AutoExecute' });
@@ -43,7 +63,7 @@ try {
   await page.getByRole('button', { name: /Sign out/ }).click();
   await expect(page.getByText('Quote verified')).toBeVisible();
   expect(errors).toEqual([]);
-  console.log('Published browser client verified live evidence, mode persistence and sign-out.');
+  console.log('Published browser client verified full-text search, evidence, mode persistence and sign-out.');
 } finally {
   await browser.close();
 }

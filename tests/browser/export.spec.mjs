@@ -39,6 +39,12 @@ test('export and verify all 98 states of the standalone harbor example', async (
         }
       }
       copy.querySelector('.brand').href = repoUrl;
+      // The offline replay has no Blazor router. Omit the live-only link
+      // together with its indentation, preserving the original footer bytes.
+      const rankingLink = copy.querySelector('.ranking-link');
+      const indent = rankingLink.previousSibling;
+      if (indent?.nodeType === Node.TEXT_NODE && !indent.textContent.trim()) indent.remove();
+      rankingLink.remove();
       const link = copy.querySelector('.connect');
       link.textContent = 'Server setup';
       link.href = repoUrl + '/blob/master/docs/GETTING-STARTED.md';

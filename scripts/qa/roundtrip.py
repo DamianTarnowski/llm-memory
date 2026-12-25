@@ -5,6 +5,7 @@ Run from the root after a Release build:
 """
 from contextlib import contextmanager
 import json
+import math
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import threading
 import os
@@ -28,7 +29,7 @@ if not __debug__:
     raise SystemExit("Assertions must be enabled.")
 
 env = {k: v for k, v in os.environ.items()
-       if k in {"HOME", "PATH", "TMPDIR", "DOTNET_ROOT", "DOTNET_PROCESSOR_COUNT", "PGPORT", "PGHOST", "PGUSER"}}
+       if k in {"HOME", "PATH", "TMPDIR", "DOTNET_ROOT", "DOTNET_PROCESSOR_COUNT", "PLAYWRIGHT_BROWSERS_PATH", "PGPORT", "PGHOST", "PGUSER"}}
 env.update(DOTNET_ENVIRONMENT="Testing", ASPNETCORE_ENVIRONMENT="Testing",
            EmbeddingBackfill__Enabled="false", ReflectionSchedule__Enabled="false",
            Logging__LogLevel__Default="Warning", DOTNET_CLI_TELEMETRY_OPTOUT="1")
@@ -160,7 +161,7 @@ def browser_check(api_url, key):
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            if path in {"/", "/login", "/demo", "/evidence", "/skills"}:
+            if path in {"/", "/login", "/demo", "/evidence", "/skills", "/search", "/ranking"}:
                 self.path = "/index.html"
             super().do_GET()
 
@@ -268,6 +269,49 @@ def main():
         note_id, = imported["importedIds"]
         again, _ = request(url, "/api/notes/import", key, notes)
         assert again["skippedDuplicateCount"] == 1
+        # Explicit full text uses the real database and no provider.
+        search = {
+            "query": "night ferry", "maxResults": 1, "kinds": ["Decision"],
+            "since": "2000-01-01T10:00:00+02:00", "until": "2100-01-01T10:00:00+02:00",
+            "route": {
+                "useVectorSearch": False, "useImageSearch": False, "useGraph": False,
+                "useQueryExpansion": False, "useReranker": False, "useBm25Search": True,
+                "bm25Weight": 1.5,
+            },
+        }
+        # Import trims the trailing space in this fixture. Budget the stored text.
+        stored = request(url, "/api/notes/" + note_id, key)[0]["content"]
+        assert stored == source.strip()
+        cost = 32 + math.ceil((len(stored.encode("utf-16-le")) // 2) / 3.8)
+        exact, _ = request(url, "/api/search", key, {**search, "maxTokens": cost})
+        assert exact["totalCandidates"] == 1 and not exact["abstain"]
+        assert exact["budget"] == {"limit": cost, "estimatedTokens": cost, "skippedNotes": 0}
+        hit, = exact["hits"]
+        assert hit["noteId"] == note_id and hit["content"] == stored
+        fusion = hit["provenance"]["fusion"]
+        assert fusion["fullTextRank"] == 1 and fusion["fullTextWeight"] == 1.5
+        assert fusion["textVectorRank"] is None and fusion["graphRank"] is None and fusion["imageRank"] is None
+        assert math.isclose(fusion["score"], 1.5 / 61)
+        assert exact["route"]["bm25Weight"] == 1.5
+        # Turning off vector voting makes alternate embeddings unnecessary.
+        text_route = {**search["route"], "useVectorSearch": True, "vectorWeight": 0,
+                      "useImageSearch": True, "imageWeight": 0, "useGraph": True, "graphWeight": 0,
+                      "useQueryExpansion": True, "variants": ["unused"], "maxResults": 0}
+        text, _ = request(url, "/api/search", key, {**search, "maxResults": 7, "route": text_route})
+        assert text["route"]["maxResults"] == 7
+        assert text["route"]["queryVariants"] == ["night ferry"]
+        assert not text["route"]["useQueryExpansion"] and not text["route"]["useVectorSearch"]
+        assert not text["route"]["useImageSearch"] and not text["route"]["useGraph"]
+        assert [row["noteId"] for row in text["hits"]] == [note_id]
+        disabled = {**text_route, "bm25Weight": 0}
+        none, _ = request(url, "/api/search", key, {**search, "route": disabled})
+        assert not none["route"]["useBm25Search"] and none["hits"] == []
+        short, _ = request(url, "/api/search", key, {**search, "maxTokens": cost - 1})
+        assert short["abstain"] and short["hits"] == [] and short["budget"]["skippedNotes"] == 1
+        assert short["budget"]["estimatedTokens"] == 0
+        assert request(url, "/api/search", key, {**search, "kinds": ["Error"]})[0]["hits"] == []
+        assert request(url, "/api/search", other, search)[0]["hits"] == []
+        print("Full-text ranking, route weights, UTC filters and whole-note token limits verified.")
         packet, raw = request(url, "/api/recall", key, query)
         assert len(raw) <= 320 and packet["status"] == "ok", packet["status"]
         quote, = packet["items"]

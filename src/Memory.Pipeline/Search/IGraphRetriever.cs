@@ -1,4 +1,5 @@
 using Memory.Domain;
+using Npgsql;
 
 namespace Memory.Pipeline.Search;
 
@@ -9,7 +10,11 @@ namespace Memory.Pipeline.Search;
 /// </summary>
 internal interface IGraphRetriever
 {
-    Task<IReadOnlyList<GraphRetrievalHit>> RetrieveAsync(string query, int maxResults, CancellationToken ct = default);
+    Task<IReadOnlyList<string>> ExtractHintsAsync(string query, CancellationToken ct);
+
+    Task<IReadOnlyList<GraphRetrievalHit>> RetrieveAsync(
+        NpgsqlConnection connection, SearchRequest request, IReadOnlyList<string> hints,
+        int maxResults, CancellationToken ct);
 }
 
 internal sealed record GraphRetrievalHit(NoteId NoteId, string Content, double Score, EntityId[] RelatedEntities);

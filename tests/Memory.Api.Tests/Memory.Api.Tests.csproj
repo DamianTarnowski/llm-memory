@@ -18,6 +18,8 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <!-- Compile just the consumer records to check the actual JSON contract. -->
+    <Compile Include="../../src/Memory.Web/SearchResultDto.cs" Link="Web/SearchResultDto.cs" />
   </ItemGroup>
 
 </Project>

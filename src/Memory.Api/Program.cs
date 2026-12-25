@@ -1014,30 +1014,7 @@ app.MapPost("/api/search", async (ISearchPipeline pipeline, SearchPostBody body,
             RouteOverride: body.Route?.ToQueryRoute(body.Query, body.MaxResults ?? 20),
             MemoryTypes: memoryTypes),
         ct);
-    return Results.Ok(new
-    {
-        totalCandidates = result.TotalCandidates,
-        abstain = result.Abstain,
-        abstainReason = result.AbstainReason,
-        route = result.Route,
-        hits = result.Hits.Select(h => new
-        {
-            noteId = h.NoteId.Value,
-            content = h.Content,
-            score = h.Score,
-            relatedEntityIds = h.RelatedEntities.Select(e => e.Value).ToArray(),
-            provenance = h.Provenance is null ? null : new
-            {
-                fromVector = h.Provenance.FromVector,
-                fromBm25 = h.Provenance.FromBm25,
-                fromGraph = h.Provenance.FromGraph,
-                vectorScore = h.Provenance.VectorScore,
-                bm25Score = h.Provenance.Bm25Score,
-                graphScore = h.Provenance.GraphScore,
-                rerankerScore = h.Provenance.RerankerScore,
-            },
-        }),
-    });
+    return Results.Ok(SearchReply.From(result));
 }).RequireRateLimiting("memory-api");
 
 // --- /api/secrets/* — ADMIN-ONLY proxy onto OpenBao -----------------------

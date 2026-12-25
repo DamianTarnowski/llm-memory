@@ -9,6 +9,7 @@ namespace Memory.Pipeline.Tests;
 /// invariants of the fusion (1/(k+rank) contributions, multi-stream
 /// stacking, deterministic ordering by combined score).
 /// </summary>
+[Trait("Category", "Rank")]
 public sealed class RrfFuserTests
 {
     private static readonly EntityId[] NoEntities = Array.Empty<EntityId>();
@@ -214,7 +215,7 @@ public sealed class RrfFuserTests
         var b = NewNote();
 
         // Two variants with no overlap — merged stream has both, ordered by
-        // their own per-variant rank (both rank 1 → tie broken by dict order,
+        // their own per-variant rank (both rank 1, so note IDs break the tie,
         // but the size and re-ranking must be correct).
         var perVariant = new List<List<RankedHit>>
         {
@@ -227,6 +228,32 @@ public sealed class RrfFuserTests
         Assert.Equal(2, merged.Count);
         Assert.Equal(1, merged[0].Rank);
         Assert.Equal(2, merged[1].Rank);
+    }
+
+    [Fact]
+    public void One_note_with_multiple_images_gets_one_vote_at_its_best_rank()
+    {
+        var repeated = NewNote();
+        var winner = NewNote();
+        var images = new List<RankedHit>
+        {
+            Hit(winner, "Desk", 1),
+            Hit(repeated, "Equipment", 2),
+            Hit(repeated, "Equipment", 3),
+        };
+        var hits = RrfFuser.Fuse([], [], [], images, K, new RetrievalWeights(1, 1, 1, .5));
+        Assert.Equal([winner, repeated], hits.Select(hit => hit.NoteId));
+        Assert.Equal(.5 / 62, hits[1].Score, precision: 12);
+    }
+
+    [Fact]
+    public void Changing_the_order_of_equal_weighted_streams_cannot_reorder_a_tie()
+    {
+        var a = new NoteId(Guid.Parse("00000000-0000-0000-0000-000000000001"));
+        var b = new NoteId(Guid.Parse("00000000-0000-0000-0000-000000000002"));
+        var hits = RrfFuser.Fuse([Hit(b, "Desk", 1)], [Hit(a, "Map", 1)], [], [], K,
+            new RetrievalWeights(.5, .5, 0, 0));
+        Assert.Equal([a, b], hits.Select(hit => hit.NoteId));
     }
 
     private static NoteId NewNote() => new(Guid.NewGuid());

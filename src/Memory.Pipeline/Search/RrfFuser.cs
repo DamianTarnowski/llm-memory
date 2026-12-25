@@ -3,20 +3,11 @@ using Memory.Domain;
 namespace Memory.Pipeline.Search;
 
 /// <summary>
-/// Reciprocal Rank Fusion across the four retrieval streams (vector, BM25,
-/// graph PPR, image-vector) plus the per-variant vector merge that runs
-/// before the four-way fusion. Pulled out of <see cref="HybridSearchPipeline"/>
-/// so the math is unit-testable in isolation — the pipeline itself only
-/// orchestrates IO, the actual ranking lives here.
-///
-/// Constant <c>k</c> defaults to 60 in the standard RRF paper; callers can
-/// override per call. A note's RRF score is the sum of <c>1 / (k + rank)</c>
-/// across every list it appears in. Hits found by multiple retrievers
-/// stack contributions — that's the whole point of fusion.
+/// Combine ranked lists by note, including the per-query-variant merge that
+/// runs before the four-way fusion. Only the best rank within a list counts.
 /// </summary>
 internal static class RrfFuser
 {
-    /// <summary>Fuses the four streams into a single ranked list of <see cref="SearchHit"/>.</summary>
     public static List<SearchHit> Fuse(
         List<RankedHit> vector,
         List<RankedHit> bm25,
@@ -33,118 +24,119 @@ internal static class RrfFuser
         int k,
         RetrievalWeights weights)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(k);
+        weights = new RetrievalWeights(
+            QueryRoute.ClampWeight(weights.Vector), QueryRoute.ClampWeight(weights.Bm25),
+            QueryRoute.ClampWeight(weights.Graph), QueryRoute.ClampWeight(weights.Image));
         var pool = new Dictionary<NoteId, FusedHit>();
-
-        Add(pool, vector, k, stream: Stream.Vector, weight: weights.Vector);
-        Add(pool, bm25, k, stream: Stream.Bm25, weight: weights.Bm25);
-        Add(pool, graph, k, stream: Stream.Graph, weight: weights.Graph);
-        Add(pool, image, k, stream: Stream.Image, weight: weights.Image);
+        Add(pool, vector, weights.Vector, static (hit, rank) => hit.TextVector = Best(hit.TextVector, rank));
+        Add(pool, bm25, weights.Bm25, static (hit, rank) => hit.FullText = Best(hit.FullText, rank));
+        Add(pool, graph, weights.Graph, static (hit, rank) => hit.Graph = Best(hit.Graph, rank));
+        Add(pool, image, weights.Image, static (hit, rank) => hit.Image = Best(hit.Image, rank));
 
         return pool.Values
-            .OrderByDescending(f => f.RrfScore)
-            .Select(f => new SearchHit(
-                f.NoteId, f.Content, f.RrfScore, f.Related,
-                new SearchHitProvenance(
-                    FromVector: f.FromVector,
-                    FromBm25: f.FromBm25,
-                    FromGraph: f.FromGraph,
-                    VectorScore: f.VectorScore,
-                    Bm25Score: f.Bm25Score,
-                    GraphScore: f.GraphScore,
-                    RerankerScore: null)))
+            .Select(hit => hit.ToSearchHit(k, weights))
+            .OrderByDescending(hit => hit.Score)
+            .ThenBy(hit => hit.NoteId.Value)
             .ToList();
+    }
+
+    private static int Best(int? current, int rank) => Math.Min(current ?? int.MaxValue, rank);
+
+    private static void Add(
+        Dictionary<NoteId, FusedHit> pool, List<RankedHit> hits,
+        double weight, Action<FusedHit, int> contribute)
+    {
+        if (weight <= 0) return;
+        foreach (var hit in hits)
+        {
+            if (hit.Rank <= 0) continue;
+            if (!pool.TryGetValue(hit.NoteId, out var entry))
+                pool.Add(hit.NoteId, entry = new FusedHit(hit));
+            if (entry.Related.Length == 0 && hit.Related.Length != 0)
+                entry.Related = hit.Related;
+            contribute(entry, hit.Rank);
+        }
     }
 
     /// <summary>
-    /// Fuses per-variant vector hit lists into a single re-ranked stream. Each variant's
-    /// hits get RRF contributions; the resulting stream is then sorted by combined score
-    /// and re-ranked 1..N before joining the main 4-stream fusion.
+    /// Each query variant can contribute once to a note. The merged stream
+    /// gets its own rank before it competes with full text, graph and images.
     /// </summary>
     public static List<RankedHit> MergeVectorStreams(List<List<RankedHit>> perVariant, int k)
     {
-        if (perVariant.Count == 1) return perVariant[0];
+        ArgumentOutOfRangeException.ThrowIfNegative(k);
+        if (perVariant.Count == 0) return [];
+        if (perVariant.Count == 1 && HasDenseRanks(perVariant[0])) return perVariant[0];
 
-        var pool = new Dictionary<NoteId, (RankedHit Sample, double Score)>();
+        // A variable number of variants can contribute. Keep extra decimal
+        // precision until the final conversion so 3/105 and 2/70 compare equal.
+        var pool = new Dictionary<NoteId, (RankedHit Sample, decimal Score)>();
+        var best = new Dictionary<NoteId, RankedHit>();
         foreach (var list in perVariant)
         {
-            foreach (var h in list)
+            best.Clear();
+            foreach (var hit in list)
             {
-                var contribution = 1.0 / (k + h.Rank);
-                if (pool.TryGetValue(h.NoteId, out var existing))
-                {
-                    pool[h.NoteId] = (existing.Sample, existing.Score + contribution);
-                }
-                else
-                {
-                    pool[h.NoteId] = (h, contribution);
-                }
+                if (hit.Rank > 0 && (!best.TryGetValue(hit.NoteId, out var current) || hit.Rank < current.Rank))
+                    best[hit.NoteId] = hit;
+            }
+
+            foreach (var hit in best.Values)
+            {
+                var contribution = 1m / ((long)k + hit.Rank);
+                pool[hit.NoteId] = pool.TryGetValue(hit.NoteId, out var previous)
+                    ? (previous.Sample, previous.Score + contribution)
+                    : (hit, contribution);
             }
         }
 
         return pool.Values
-            .OrderByDescending(p => p.Score)
-            .Select((p, i) => p.Sample with { Rank = i + 1 })
+            .OrderByDescending(item => (double)item.Score)
+            .ThenBy(item => item.Sample.NoteId.Value)
+            .Select((item, index) => item.Sample with { Rank = index + 1 })
             .ToList();
     }
 
-    private enum Stream { Vector, Bm25, Graph, Image }
-
-    private static void Add(Dictionary<NoteId, FusedHit> pool, List<RankedHit> hits, int k, Stream stream, double weight)
+    private static bool HasDenseRanks(List<RankedHit> hits)
     {
-        if (weight <= 0) return;
-
-        foreach (var h in hits)
+        HashSet<NoteId> seen = [];
+        for (var index = 0; index < hits.Count; index++)
         {
-            var contribution = weight * (1.0 / (k + h.Rank));
-            if (!pool.TryGetValue(h.NoteId, out var existing))
-            {
-                existing = new FusedHit
-                {
-                    NoteId = h.NoteId,
-                    Content = h.Content,
-                    Related = h.Related,
-                };
-                pool[h.NoteId] = existing;
-            }
-
-            existing.RrfScore += contribution;
-            if (existing.Related.Length == 0 && h.Related.Length > 0) existing.Related = h.Related;
-
-            switch (stream)
-            {
-                case Stream.Vector: existing.FromVector = true; existing.VectorScore = contribution; break;
-                case Stream.Bm25: existing.FromBm25 = true; existing.Bm25Score = contribution; break;
-                case Stream.Graph: existing.FromGraph = true; existing.GraphScore = contribution; break;
-                case Stream.Image: existing.FromVector = true; existing.VectorScore = Math.Max(existing.VectorScore, contribution); break;
-                    // Image-vector hits are reported under the same FromVector flag because the
-                    // SearchHitProvenance wire format doesn't have a dedicated FromImage yet —
-                    // both kinds are "embedding-similarity" matches as far as callers care.
-                    // A future iteration can expose FromImage + ImageScore if introspection
-                    // becomes useful for diagnostics or UI.
-            }
+            if (hits[index].Rank != index + 1 || !seen.Add(hits[index].NoteId))
+                return false;
         }
+        return true;
     }
 
-    private sealed class FusedHit
+    private sealed class FusedHit(RankedHit first)
     {
-        public required NoteId NoteId { get; init; }
-        public required string Content { get; init; }
-        public EntityId[] Related { get; set; } = Array.Empty<EntityId>();
-        public double RrfScore { get; set; }
-        public bool FromVector { get; set; }
-        public bool FromBm25 { get; set; }
-        public bool FromGraph { get; set; }
-        public double VectorScore { get; set; }
-        public double Bm25Score { get; set; }
-        public double GraphScore { get; set; }
+        public EntityId[] Related { get; set; } = first.Related;
+        public int? TextVector { get; set; }
+        public int? FullText { get; set; }
+        public int? Graph { get; set; }
+        public int? Image { get; set; }
+
+        public SearchHit ToSearchHit(int k, RetrievalWeights weights)
+        {
+            var votes = new SearchFusion(k, TextVector, FullText, Graph, Image,
+                weights.Vector, weights.Bm25, weights.Graph, weights.Image);
+            // Older clients expose a single vector badge and the larger of
+            // the two embedding contributions. Keep those fields intact.
+            var provenance = new SearchHitProvenance(
+                FromVector: TextVector.HasValue || Image.HasValue,
+                FromBm25: FullText.HasValue,
+                FromGraph: Graph.HasValue,
+                VectorScore: Math.Max(votes.Contribution(TextVector, weights.Vector), votes.Contribution(Image, weights.Image)),
+                Bm25Score: votes.Contribution(FullText, weights.Bm25),
+                GraphScore: votes.Contribution(Graph, weights.Graph),
+                RerankerScore: null) { Fusion = votes };
+            return new SearchHit(first.NoteId, first.Content, votes.Score, Related, provenance);
+        }
     }
 }
 
-/// <summary>
-/// One hit from a single retrieval stream, with its in-stream rank (1 = best).
-/// Shared shape across vector, BM25, graph, and image retrievers — the fuser
-/// doesn't care which stream produced what, it just needs a stable ranking.
-/// </summary>
+/// <summary>One note's position within one retrieval list (1 = best).</summary>
 internal sealed record RankedHit(
     NoteId NoteId,
     string Content,

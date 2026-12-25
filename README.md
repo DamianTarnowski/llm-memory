@@ -8,7 +8,7 @@
 [![Ziarno](https://img.shields.io/badge/Ziarno-0.2.0-086558)](https://github.com/DamianTarnowski/ziarno-net)
 [![MIT](https://img.shields.io/badge/license-MIT-82651e)](LICENSE)
 
-[Download the offline demo](https://github.com/DamianTarnowski/llm-memory/releases/download/v2.0.0/llm-memory-demo.html) · [Connect an assistant](docs/MCP-INTEGRATION.md) · [Run the server](docs/GETTING-STARTED.md) · [Evidence and measurements](docs/EVIDENCE.md) · [Po polsku](README.pl.md)
+[Explain a ranking](#run-the-ranking-lab) · [Download the offline demo](https://github.com/DamianTarnowski/llm-memory/releases/download/v2.0.0/llm-memory-demo.html) · [Connect an assistant](docs/MCP-INTEGRATION.md) · [Run the server](docs/GETTING-STARTED.md) · [Evidence and measurements](docs/EVIDENCE.md) · [Po polsku](README.pl.md)
 
 [![The interactive harbor example shows a correction from Pier 4 to Pier 12, the exact source range and the byte budget.](docs/images/harbor-demo.png)](#try-the-demo)
 
@@ -33,6 +33,21 @@ dotnet run --project src/Memory.Web --launch-profile http
 ```
 
 The CLI and browser use the [same C# excerpt builder](src/Memory.Domain/Evidence.cs) as the server. They start with fixed notes so you can examine exactly what happens after ranking.
+
+## Run the ranking lab
+
+Which note should come first for a ski pickup? **Collection desk** ranks second twice. It beats two notes that each come first in only one list. The [ranking lab](docs/RANKING.md) lets you change the ranks, weights and sources while using the service’s own scoring code.
+
+[![Ranked notes and the contribution from each source. Collection desk wins with two second places.](docs/images/ranking-lab.png)](docs/RANKING.md)
+
+From a checkout containing the lab, start in the repository root with the .NET 11 SDK.
+
+1. `cd src/Memory.Web`
+2. `dotnet run -c Release -lp ranking`
+
+[Open the lab](http://127.0.0.1:51185/ranking) · [Check the maths](docs/RANKING.md) · [Run the tests](docs/RANKING.md#reproduce-the-checks)
+
+Choose **Show the tie**. Two votes from position 62 now match one first place. Raise **Full text weight** to 2 and the map wins. On a phone, **Tune ranks** opens the controls. This example runs in the browser without a model or database. It is included in the web project. The standalone harbor file covers the citation example only.
 
 ## From a decision to a citation
 

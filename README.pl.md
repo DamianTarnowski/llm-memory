@@ -2,7 +2,7 @@
 
 **Pamięć asystenta, którą można sprawdzić i poprawić.** Kilku klientów MCP może korzystać ze wspólnych notatek projektu. Zapisujesz decyzję, odnajdujesz jej dokładne brzmienie i sprawdzasz, czy cytat nadal pochodzi z aktualnej notatki.
 
-[English](README.md) · [Uruchomienie serwera](docs/GETTING-STARTED.md) · [Integracja MCP](docs/MCP-INTEGRATION.md) · [Windows](#wyszukiwanie-w-windows) · [Metoda i wyniki](docs/EVIDENCE.md)
+[English](README.md) · [Ranking](docs/RANKING.md) · [Uruchomienie serwera](docs/GETTING-STARTED.md) · [Integracja MCP](docs/MCP-INTEGRATION.md) · [Windows](#wyszukiwanie-w-windows) · [Metoda i wyniki](docs/EVIDENCE.md)
 
 ![Przykład zmiany miejsca odpłynięcia nocnego promu](docs/images/harbor-demo.png)
 
@@ -22,6 +22,23 @@ dotnet run --project src/Memory.Web --launch-profile http
 ```
 
 Otwórz [wersję w przeglądarce](http://localhost:5097/demo), wybierz datę i zmień limit bajtów. W pełnym tekście zobaczysz podświetlony cytat. Ten sam kod dobiera fragmenty na serwerze.
+
+## Sprawdź, skąd bierze się kolejność wyników
+
+Szukasz miejsca odbioru nart. Informacja o stanowisku B zajmuje drugie miejsce w dwóch zestawieniach. Warunki wypożyczenia i mapa tras zajmują po jednym pierwszym miejscu. Która notatka wygra?
+
+[![Dwa drugie miejsca stanowiska B dają łącznie 0,032258 punktu. Każda z pozostałych notatek ma 0,016393 punktu.](docs/images/ranking-lab.png)](docs/RANKING.md)
+
+W katalogu głównym pobranej gałęzi wykonaj oba polecenia w jednym terminalu.
+
+1. `cd src/Memory.Web`
+2. `dotnet run -c Release -lp ranking`
+
+[Otwórz laboratorium](http://127.0.0.1:51185/ranking) · [Przewodnik po obliczeniach](docs/RANKING.md) · [Testy](docs/RANKING.md#reproduce-the-checks)
+
+Wybierz **Show the tie**. Notatka zajmująca 62. miejsce w obu zestawieniach zdobędzie tyle punktów co zwycięzca jednego z nich. Zwiększ **Full text weight** do 2 i zobacz, kiedy prowadzenie przejmuje mapa. Na telefonie suwaki znajdziesz pod przyciskiem **Tune ranks**. Laboratorium działa w aplikacji przeglądarkowej bez bazy i modelu. Plik HTML do pobrania dotyczy przykładu z portem.
+
+Po skonfigurowaniu API w widoku **Search** możesz użyć opcji **Full text only**. Zapytanie trafi wtedy do PostgreSQL bez wywoływania modelu. Otwórz **How the scores combined** przy wyniku, żeby zobaczyć jego pozycję i wagę.
 
 ## Korzystanie z własnych danych
 
