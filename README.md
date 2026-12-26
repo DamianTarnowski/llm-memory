@@ -8,7 +8,7 @@
 [![Ziarno](https://img.shields.io/badge/Ziarno-0.2.0-086558)](https://github.com/DamianTarnowski/ziarno-net)
 [![MIT](https://img.shields.io/badge/license-MIT-82651e)](LICENSE)
 
-[Explain a ranking](#run-the-ranking-lab) · [Download the offline demo](https://github.com/DamianTarnowski/llm-memory/releases/download/v2.0.0/llm-memory-demo.html) · [Connect an assistant](docs/MCP-INTEGRATION.md) · [Run the server](docs/GETTING-STARTED.md) · [Evidence and measurements](docs/EVIDENCE.md) · [Po polsku](README.pl.md)
+[Change a ranking](https://app.aidamian.uk/portfolio/#en/ranking) · [Run the lab](#run-the-ranking-lab) · [Download the offline demo](https://github.com/DamianTarnowski/llm-memory/releases/download/v2.0.0/llm-memory-demo.html) · [Connect an assistant](docs/MCP-INTEGRATION.md) · [Run the server](docs/GETTING-STARTED.md) · [Evidence and measurements](docs/EVIDENCE.md) · [Po polsku](README.pl.md)
 
 [![The interactive harbor example shows a correction from Pier 4 to Pier 12, the exact source range and the byte budget.](docs/images/harbor-demo.png)](#try-the-demo)
 
@@ -20,9 +20,9 @@ The harbor moved passenger boarding from Pier 4 to Pier 12. The old notice still
 
 With the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0), run the example from a fresh checkout. The first restore downloads public NuGet packages. The demo itself needs no database, model, key or container.
 
-This checkout includes the .NET 11 ranking lab. If you already have this revision, start in its root directory and skip the first two commands.
+If you already have the current source, start in the project root and skip the first two commands.
 
-1. `git clone --branch codex/portfolio https://github.com/DamianTarnowski/llm-memory.git`
+1. `git clone https://github.com/DamianTarnowski/llm-memory.git`
 2. `cd llm-memory`
 
 ```sh

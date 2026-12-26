@@ -2,7 +2,7 @@
 
 **Pamięć asystenta, którą można sprawdzić i poprawić.** Kilku klientów MCP może korzystać ze wspólnych notatek projektu. Zapisujesz decyzję, odnajdujesz jej dokładne brzmienie i sprawdzasz, czy cytat nadal pochodzi z aktualnej notatki.
 
-[English](README.md) · [Ranking](docs/RANKING.md) · [Uruchomienie serwera](docs/GETTING-STARTED.md) · [Integracja MCP](docs/MCP-INTEGRATION.md) · [Windows](#wyszukiwanie-w-windows) · [Metoda i wyniki](docs/EVIDENCE.md)
+[English](README.md) · [Zmień ranking](https://app.aidamian.uk/portfolio/#pl/ranking) · [Obliczenia](docs/RANKING.md) · [Uruchomienie serwera](docs/GETTING-STARTED.md) · [Integracja MCP](docs/MCP-INTEGRATION.md) · [Windows](#wyszukiwanie-w-windows) · [Metoda i wyniki](docs/EVIDENCE.md)
 
 ![Przykład zmiany miejsca odpłynięcia nocnego promu](docs/images/harbor-demo.png)
 
@@ -14,9 +14,9 @@ W fikcyjnym porcie pasażerowie nocnego promu mają przejść z przystani 4 na 1
 
 Do uruchomienia projektu ze źródeł wystarczy [SDK .NET 11](https://dotnet.microsoft.com/download/dotnet/11.0). Pierwsze uruchomienie pobiera zależności z NuGet. Sam przykład działa bez modelu i bazy danych.
 
-Ta gałąź zawiera laboratorium rankingu w .NET 11. Jeśli masz już tę wersję kodu, w katalogu głównym pomiń pierwsze dwa polecenia.
+Jeśli masz już bieżący kod, przejdź do katalogu głównego i pomiń dwa pierwsze polecenia.
 
-1. `git clone --branch codex/portfolio https://github.com/DamianTarnowski/llm-memory.git`
+1. `git clone https://github.com/DamianTarnowski/llm-memory.git`
 2. `cd llm-memory`
 
 ```sh
@@ -32,7 +32,7 @@ Szukasz miejsca odbioru nart. Informacja o stanowisku B zajmuje drugie miejsce w
 
 [![Dwa drugie miejsca stanowiska B dają łącznie 0,032258 punktu. Każda z pozostałych notatek ma 0,016393 punktu.](docs/images/ranking-lab.png)](docs/RANKING.md)
 
-W katalogu głównym pobranej gałęzi wykonaj oba polecenia w jednym terminalu.
+W katalogu głównym repozytorium wykonaj oba polecenia w jednym terminalu.
 
 1. `cd src/Memory.Web`
 2. `dotnet run -c Release -lp ranking`
