@@ -8,9 +8,12 @@ The [interactive example](../README.md#try-the-demo) runs on fictional notes in 
 
 Use the .NET 11 SDK, Git and PostgreSQL 17 with `vector` and `age` installed for that server version. The shell examples use Bash. The [automated round trip](../scripts/qa/roundtrip.py) exercises the same flow on Linux with a temporary database.
 
+The commands target `codex/portfolio`, which contains the .NET 11 project files. Use the root of your checkout if you have already downloaded this revision.
+
+1. `git clone --branch codex/portfolio https://github.com/DamianTarnowski/llm-memory.git`
+2. `cd llm-memory`
+
 ```sh
-git clone https://github.com/DamianTarnowski/llm-memory.git
-cd llm-memory
 dotnet restore LlmMemory.sln --locked-mode
 dotnet build LlmMemory.sln -c Release --no-restore
 ```

@@ -20,9 +20,12 @@ The harbor moved passenger boarding from Pier 4 to Pier 12. The old notice still
 
 With the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0), run the example from a fresh checkout. The first restore downloads public NuGet packages. The demo itself needs no database, model, key or container.
 
+This checkout includes the .NET 11 ranking lab. If you already have this revision, start in its root directory and skip the first two commands.
+
+1. `git clone --branch codex/portfolio https://github.com/DamianTarnowski/llm-memory.git`
+2. `cd llm-memory`
+
 ```sh
-git clone https://github.com/DamianTarnowski/llm-memory.git
-cd llm-memory
 dotnet run --project src/Memory.Cli -- demo
 ```
 

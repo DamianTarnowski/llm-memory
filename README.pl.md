@@ -14,9 +14,12 @@ W fikcyjnym porcie pasażerowie nocnego promu mają przejść z przystani 4 na 1
 
 Do uruchomienia projektu ze źródeł wystarczy [SDK .NET 11](https://dotnet.microsoft.com/download/dotnet/11.0). Pierwsze uruchomienie pobiera zależności z NuGet. Sam przykład działa bez modelu i bazy danych.
 
+Ta gałąź zawiera laboratorium rankingu w .NET 11. Jeśli masz już tę wersję kodu, w katalogu głównym pomiń pierwsze dwa polecenia.
+
+1. `git clone --branch codex/portfolio https://github.com/DamianTarnowski/llm-memory.git`
+2. `cd llm-memory`
+
 ```sh
-git clone https://github.com/DamianTarnowski/llm-memory.git
-cd llm-memory
 dotnet run --project src/Memory.Cli -- demo
 dotnet run --project src/Memory.Web --launch-profile http
 ```
