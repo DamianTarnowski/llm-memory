@@ -232,8 +232,24 @@ internal sealed class AgeGraphContext(MemoryDbContext db, IOptions<StorageOption
         var projected = string.Join(", ", Enumerable.Range(0, columnCount).Select(i => $"col{i}::text"));
         return $"""
             SET search_path = ag_catalog, "$user", public;
-            SELECT {projected} FROM ag_catalog.cypher('{_options.GraphName}', $cy${cypher}$cy$) AS ({declared});
+            SELECT {projected} FROM ag_catalog.cypher('{_options.GraphName}', {DollarQuote(cypher)}) AS ({declared});
             """;
+    }
+
+    /// <summary>
+    /// Quotes a Cypher query for AGE, which only accepts it as a dollar-quoted constant.
+    /// The query contains user text (entity names, attributes), so the tag must never be predictable:
+    /// with a fixed tag, a value containing that tag would end the constant and continue as SQL.
+    /// </summary>
+    internal static string DollarQuote(string cypher)
+    {
+        string tag;
+        do
+        {
+            tag = $"$cy_{Guid.NewGuid():N}$";
+        }
+        while (cypher.Contains(tag, StringComparison.Ordinal));
+        return tag + cypher + tag;
     }
 
     private static string CypherStr(string value)

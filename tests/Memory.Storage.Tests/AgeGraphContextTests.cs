@@ -44,6 +44,21 @@ public class AgeGraphContextTests(LivePgFixture fixture)
     }
 
     [LivePgFact]
+    public async Task UpsertEntity_KeepsDollarTagInName_AsPlainText()
+    {
+        using var _ = fixture.BeginTestScope();
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var graph = scope.ServiceProvider.GetRequiredService<IGraphContext>();
+        const string name = "price-$cy$-list";
+
+        await graph.UpsertEntityAsync(
+            fixture.Project, name, "thing", new Dictionary<string, string>(), DateTimeOffset.UtcNow);
+        var entities = await graph.GetEntitiesAsync(fixture.Project, nameFilter: name);
+
+        Assert.Equal(name, Assert.Single(entities).Name);
+    }
+
+    [LivePgFact]
     public async Task GetEntities_ReturnsByNameFilter()
     {
         using var _ = fixture.BeginTestScope();
