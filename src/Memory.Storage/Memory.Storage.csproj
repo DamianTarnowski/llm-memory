@@ -18,4 +18,8 @@
     <PackageReference Include="Dapper" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Memory.Storage.Tests" />
+  </ItemGroup>
+
 </Project>
